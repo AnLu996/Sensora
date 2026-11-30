@@ -1,6 +1,12 @@
 
 from edge.models.campus import Campus
+import random
+import pytest
 
+
+@pytest.fixture(autouse=True)
+def deterministic_random():
+    random.seed(42)
 
 def test_default_campus():
     campus = Campus()
