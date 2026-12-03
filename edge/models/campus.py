@@ -31,28 +31,33 @@ class Campus:
 
         return events
 
-    def get_classroom(self, room_id):
+    def get_building(self, building_id: str):
         for building in self.buildings:
-            for classroom in building.classrooms:
-                if classroom.room_id == room_id:
-                    return classroom
+            if building.building_id == building_id:
+                return building
+        return None
 
-        raise ValueError(
-            f"Classroom {room_id} not found"
-        )
+    def get_classroom(self, building_id_or_room: str, room_id: str | None = None):
+        # Support both get_classroom("A101") and get_classroom("A", "A101")
+        if room_id is None:
+            target_room = building_id_or_room
+            for building in self.buildings:
+                for classroom in building.classrooms:
+                    if classroom.room_id == target_room:
+                        return classroom
+        else:
+            building = self.get_building(building_id_or_room)
+            if building:
+                for classroom in building.classrooms:
+                    if classroom.room_id == room_id:
+                        return classroom
+        return None
 
-    def execute_command(
-        self,
-        room_id,
-        actuator_type,
-        action
-    ):
+    def execute_command(self, room_id, actuator_type, action):
         classroom = self.get_classroom(room_id)
-
-        return classroom.execute_command(
-            actuator_type,
-            action
-        )
+        if classroom is None:
+            raise ValueError(f"Classroom {room_id} not found")
+        return classroom.execute_command(actuator_type, action)
 
     def get_summary(self):
         rooms = [

@@ -1,0 +1,27 @@
+class MqttTopics:
+    @staticmethod
+    def sensor_reading(building_id: str, room_id: str, metric: str) -> str:
+        return f"campus/building/{building_id}/room/{room_id}/sensor/{metric}"
+
+    @staticmethod
+    def actuator_command(building_id: str, room_id: str, actuator_type: str) -> str:
+        return f"campus/building/{building_id}/room/{room_id}/actuator/{actuator_type}"
+
+    @staticmethod
+    def actuator_ack(building_id: str, room_id: str, actuator_type: str) -> str:
+        return f"campus/building/{building_id}/room/{room_id}/actuator/{actuator_type}/ack"
+
+    @staticmethod
+    def fog_heartbeat(fog_id: str) -> str:
+        return f"campus/fog/{fog_id}/heartbeat"
+
+    @staticmethod
+    def fog_command(fog_id: str) -> str:
+        return f"campus/fog/{fog_id}/command"
+
+    @staticmethod
+    def building_subscribe(building_id: str) -> str:
+        return f"campus/building/{building_id}/#"
+
+    FAILOVER = "campus/coordinator/failover"
+    COORDINATOR_COMMAND = "campus/coordinator/command"
