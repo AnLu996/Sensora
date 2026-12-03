@@ -150,13 +150,15 @@ graph LR
         SG_EKS["sg-eks-nodes\nsg-0de9334d0743b9a00\n✅ IN: from sg-alb :8000\n✅ IN: self inter-nodo\n✅ IN: cluster :10250\n✅ OUT: todo"]
         SG_LAMBDA["sg-lambda\nsg-0126488ddaa1145f7\n✅ OUT: 443 to 10.0.0.0/16\n❌ IN: gestionado por AWS"]
         SG_MQTT["sg-mqtt\nsg-070bf74915393ba4a\n✅ IN: 1883 TCP from Edge\n✅ IN: 8883 TLS from Edge"]
+        SG_EP["sg-vpc-endpoints\nsg-0a09d7e0649c3f596\n✅ IN: 443 from 10.0.0.0/16\n✅ OUT: todo"]
     end
 
     EDGE_NET -->|"HTTPS :443"| SG_ALB
     EDGE_NET -->|"MQTT :1883"| SG_MQTT
     SG_ALB -->|":8000"| SG_EKS
     SG_EKS -->|"inter-pod"| SG_EKS
-    SG_LAMBDA -->|"VPC Endpoints :443"| AWS_SERVICES([SQS · DynamoDB · ECR])
+    SG_LAMBDA -->|":443"| SG_EP
+    SG_EP -->|"VPC Endpoints"| AWS_SERVICES([SQS · DynamoDB · ECR · Logs])
     SG_MQTT --> SG_EKS
 ```
 

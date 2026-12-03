@@ -77,15 +77,20 @@ Los recursos activos en `us-east-1` (Account `058264265206`):
 | **SG EKS Nodes** | `sg-0de9334d0743b9a00` |
 | **SG Lambda** | `sg-0126488ddaa1145f7` |
 | **SG MQTT** | `sg-070bf74915393ba4a` |
-| **ECR** `campuspulse/fog` | pendiente `terraform apply` |
-| **ECR** `campuspulse/control-plane` | pendiente `terraform apply` |
-| **VPC Endpoint** DynamoDB (gateway) | pendiente `terraform apply` |
-| **VPC Endpoint** SQS | pendiente `terraform apply` |
-| **VPC Endpoint** ECR API | pendiente `terraform apply` |
-| **VPC Endpoint** ECR DKR | pendiente `terraform apply` |
-| **VPC Endpoint** CloudWatch Logs | pendiente `terraform apply` |
-| **EKS Cluster** `campuspulse-academy` K8s 1.31 | pendiente `terraform apply` |
-| **EKS Node Group** `campuspulse-academy-fog-nodes` t3.medium (1–3) | pendiente `terraform apply` |
+| **ECR** `campuspulse/fog` | `058264265206.dkr.ecr.us-east-1.amazonaws.com/campuspulse/fog` |
+| **ECR** `campuspulse/control-plane` | `058264265206.dkr.ecr.us-east-1.amazonaws.com/campuspulse/control-plane` |
+| **VPC Endpoint** DynamoDB (Gateway) | `vpce-0ab752f447011c4c0` |
+| **VPC Endpoint** SQS (Interface) | `vpce-0f7bd4d473724dd9d` |
+| **VPC Endpoint** ECR API (Interface) | `vpce-06ae9139ad8b9fd65` |
+| **VPC Endpoint** ECR DKR (Interface) | `vpce-07bd21b33eb2b6a28` |
+| **VPC Endpoint** CloudWatch Logs (Interface) | `vpce-0a98104a92cd1f1be` |
+| **SG VPC Endpoints** | `sg-0a09d7e0649c3f596` |
+| **EKS Cluster** `campuspulse-academy` K8s 1.31 | `arn:aws:eks:us-east-1:058264265206:cluster/campuspulse-academy` |
+| EKS Endpoint | `https://3A1F5459F5ED5C0665A909A168FEBB3C.gr7.us-east-1.eks.amazonaws.com` |
+| **EKS Node Group** `campuspulse-academy-fog-nodes` t3.medium | ACTIVE (1–3 nodos) |
+| EKS Add-on vpc-cni | `v1.22.4-eksbuild.14` |
+| EKS Add-on kube-proxy | `v1.31.14-eksbuild.76` |
+| EKS Add-on coredns | `v1.11.4-eksbuild.104` |
 | Lambda ingest | `campuspulse-ingest-academy` |
 | Lambda process | `campuspulse-process-academy` |
 | Lambda query | `campuspulse-query-academy` |
@@ -202,10 +207,10 @@ VPC 10.0.0.0/16
 ### 🔧 Infraestructura — Terraform
 
 - [x] `modules/security_groups/` — sg-alb, sg-eks-nodes, sg-eks-cluster, sg-lambda, sg-mqtt  ✅ **desplegado**
-- [x] `modules/vpc_endpoints/` — DynamoDB (gateway), SQS, ECR API, ECR DKR, CloudWatch Logs (interface)  ⏳ pendiente apply
-- [x] `modules/ecr/` — repos `campuspulse/fog` y `campuspulse/control-plane`, lifecycle 5 imágenes  ⏳ pendiente apply
-- [x] `modules/eks/` — cluster K8s 1.31, node group t3.medium (private subnets x2 AZ), access API mode  ⏳ pendiente apply
-- [x] Lambda en VPC — `dynamic "vpc_config"` con sg-lambda + private subnets (todos los handlers)  ⏳ pendiente apply
+- [x] `modules/vpc_endpoints/` — DynamoDB (gateway), SQS, ECR API, ECR DKR, CloudWatch Logs (interface)  ✅ **desplegado**
+- [x] `modules/ecr/` — repos `campuspulse/fog` y `campuspulse/control-plane`, lifecycle 5 imágenes  ✅ **desplegado**
+- [x] `modules/eks/` — cluster K8s 1.31, node group t3.medium (private subnets x2 AZ), access API mode  ✅ **desplegado**
+- [x] Lambda en VPC — `dynamic "vpc_config"` con sg-lambda + private subnets (todos los handlers)  ✅ **desplegado**
 
 ### 🌫️ Fog Layer — Python
 
