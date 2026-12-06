@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 
@@ -246,7 +247,7 @@ def main() -> None:
     parser.add_argument("--mqtt-host", default=settings.mqtt_host)
     parser.add_argument("--mqtt-port", type=int, default=settings.mqtt_port)
     parser.add_argument("--window", type=int, default=settings.fog_aggregation_window)
-    parser.add_argument("--outbox", default="fog_outbox.db")
+    parser.add_argument("--outbox", default=os.environ.get("FOG_OUTBOX_PATH", "fog_outbox.db"))
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-cloud", action="store_true", help="Buffer events in SQLite only")
     parser.add_argument("--verbose", action="store_true")

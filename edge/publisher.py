@@ -82,8 +82,8 @@ class MqttPublisher:
                 self._backoff = _BACKOFF_BASE
                 broker = "alt" if self._using_alt else "primary"
             logger.info("Connected to MQTT broker (%s)", broker)
-            # Subscribe to actuator-ack and commands
-            client.subscribe("campus/building/+/room/+/actuator/+/ack", qos=1)
+            # Subscribe to actuator commands and fog commands
+            client.subscribe("campus/building/+/room/+/actuator/+", qos=1)
             client.subscribe("campus/fog/+/command", qos=1)
         else:
             logger.error("MQTT connect failed: %s", reason_code)

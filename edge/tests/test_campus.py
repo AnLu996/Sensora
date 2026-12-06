@@ -1,5 +1,6 @@
 
 from edge.models.campus import Campus
+from edge.simulator import apply_actuator_command
 import random
 import pytest
 
@@ -101,4 +102,37 @@ def test_cloud_only_mode():
     assert all(
         event["mode"] == "cloud-only"
         for event in events
+    )
+
+
+def test_apply_actuator_command_executes_and_acks():
+    campus = Campus(1, 1)
+    room = campus.get_classroom("A101")
+    assert room.actuators["ac"].state is False
+
+    ack = apply_actuator_command(
+        campus,
+        "campus/building/A/room/A101/actuator/ac",
+        {
+            "building_id": "A",
+            "room_id": "A101",
+            "actuator_id": "A101-ac",
+            "actuator_type": "ac",
+            "action": "on",
+            "fog_id": "fog-a",
+        },
+    )
+
+    assert ack is not None
+    assert ack.success is True
+    assert room.actuators["ac"].state is True
+
+    # Ack topics must be ignored to prevent loops
+    assert (
+        apply_actuator_command(
+            campus,
+            "campus/building/A/room/A101/actuator/ac/ack",
+            {"building_id": "A", "room_id": "A101", "actuator_type": "ac", "action": "off"},
+        )
+        is None
     )

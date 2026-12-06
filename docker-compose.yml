@@ -1,0 +1,68 @@
+x-fog-common: &fog-common
+  build:
+    context: .
+    dockerfile: fog/Dockerfile
+  depends_on:
+    - mqtt
+  restart: unless-stopped
+  environment: &fog-env
+    MQTT_HOST: mqtt
+    MQTT_PORT: 1883
+    MQTT_ALT_HOST: mqtt
+    MQTT_ALT_PORT: 1883
+    FOG_AGGREGATION_WINDOW: ${FOG_AGGREGATION_WINDOW:-30}
+    FOG_HEARTBEAT_INTERVAL: ${FOG_HEARTBEAT_INTERVAL:-2.0}
+    FOG_OUTBOX_PATH: /data/fog_outbox.db
+    API_GATEWAY_URL: ${API_GATEWAY_URL:-}
+    AWS_REGION: ${AWS_REGION:-us-east-1}
+
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: campuspulse-mqtt
+    ports:
+      - "127.0.0.1:18830:1883"
+    volumes:
+      - ./infrastructure/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped
+
+  fog-a:
+    <<: *fog-common
+    container_name: campuspulse-fog-a
+    ports:
+      - "8001:8000"
+    volumes:
+      - fog_a_data:/data
+    environment:
+      <<: *fog-env
+      FOG_ID: fog-a
+      FOG_BUILDING_ID: A
+
+  fog-b:
+    <<: *fog-common
+    container_name: campuspulse-fog-b
+    ports:
+      - "8002:8000"
+    volumes:
+      - fog_b_data:/data
+    environment:
+      <<: *fog-env
+      FOG_ID: fog-b
+      FOG_BUILDING_ID: B
+
+  fog-c:
+    <<: *fog-common
+    container_name: campuspulse-fog-c
+    ports:
+      - "8003:8000"
+    volumes:
+      - fog_c_data:/data
+    environment:
+      <<: *fog-env
+      FOG_ID: fog-c
+      FOG_BUILDING_ID: C
+
+volumes:
+  fog_a_data:
+  fog_b_data:
+  fog_c_data:
