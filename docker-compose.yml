@@ -62,6 +62,29 @@ services:
       FOG_ID: fog-c
       FOG_BUILDING_ID: C
 
+  control-plane:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile
+    container_name: campuspulse-control-plane
+    depends_on:
+      - mqtt
+      - fog-a
+      - fog-b
+      - fog-c
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mqtt
+      MQTT_PORT: 1883
+      CONTROL_PLANE_HOST: 0.0.0.0
+      CONTROL_PLANE_PORT: 8000
+      CONTROL_PLANE_FOG_URLS: fog-a=http://fog-a:8000,fog-b=http://fog-b:8000,fog-c=http://fog-c:8000
+      FOG_FAILOVER_TIMEOUT: ${FOG_FAILOVER_TIMEOUT:-6.0}
+      API_GATEWAY_URL: ${API_GATEWAY_URL:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+
 volumes:
   fog_a_data:
   fog_b_data:
