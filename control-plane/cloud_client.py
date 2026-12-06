@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import httpx
+from botocore.auth import SigV4Auth
+from botocore.awsrequest import AWSRequest
+from botocore.session import Session
+from state import CampusStateStore
+
+logger = logging.getLogger(__name__)
+
+
+class CloudProxyClient:
+    """Proxies Cloud queries to API Gateway when configured, or falls back to local mock."""
+
+    def __init__(
+        self,
+        state_store: CampusStateStore,
+        api_gateway_url: str = "",
+        aws_region: str = "us-east-1",
+        sign_requests: bool | None = None,
+        fog_urls: dict[str, str] | None = None,
+        timeout_seconds: float = 3.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.state_store = state_store
+        self.api_gateway_url = api_gateway_url.rstrip("/")
+        self.aws_region = aws_region
+        self.fog_urls = dict(fog_urls or {})
+
+        if sign_requests is None:
+            self.sign_requests = "amazonaws.com" in self.api_gateway_url
+        else:
+            self.sign_requests = sign_requests
+
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(timeout=timeout_seconds)
+        self._session = Session() if self.sign_requests else None
+
+    @property
+    def cloud_enabled(self) -> bool:
+        return bool(self.api_gateway_url)
+
+    async def close(self) -> None:
+        if self._owns_client:
+            await self._client.aclose()
+
+    async def query_history(
+        self,
+        building_id: str | None = None,
+        event_type: str | None = None,
+        trace_id: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        if self.cloud_enabled:
+            params: dict[str, Any] = {"limit": limit}
+            if building_id:
+                params["building_id"] = building_id
+            url = f"{self.api_gateway_url}/v1/history"
+            resp = await self._request("GET", url, params=params)
+            if resp is not None and 200 <= resp.status_code < 300:
+                items = resp.json()
+                if event_type:
+                    items = [i for i in items if i.get("event_type") == event_type]
+                if trace_id:
+                    items = [i for i in items if i.get("trace_id") == trace_id]
+                return {"source": "cloud", "items": items[:limit]}
+
+        items = self.state_store.query_events(
+            building_id=building_id,
+            event_type=event_type,
+            trace_id=trace_id,
+            limit=limit,
+        )
+        return {"source": "local-mock", "items": items}
+
+    async def get_event(self, event_id: str) -> dict[str, Any] | None:
+        if self.cloud_enabled:
+            url = f"{self.api_gateway_url}/v1/events/{event_id}"
+            resp = await self._request("GET", url)
+            if resp is not None and resp.status_code == 200:
+                return {"source": "cloud", "event": resp.json()}
+
+        event = self.state_store.get_event(event_id)
+        if event is None:
+            return None
+        return {"source": "local-mock", "event": event}
+
+    async def predict_energy(
+        self,
+        building_id: str,
+        features: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        feat = dict(features or {})
+        if self.cloud_enabled:
+            url = f"{self.api_gateway_url}/v1/predictions"
+            resp = await self._request(
+                "POST",
+                url,
+                json_body={"building_id": building_id, "features": feat},
+            )
+            if resp is not None and 200 <= resp.status_code < 300:
+                payload = resp.json()
+                payload["source"] = "cloud"
+                return payload
+
+        # Local baseline estimate derived from current campus snapshot
+        snapshot = self.state_store.get_campus_snapshot()
+        building = next(
+            (b for b in snapshot["buildings"] if b["building_id"] == building_id),
+            None,
+        )
+        if building is not None:
+            baseline = float(building["total_energy_w"])
+        else:
+            occupancy = float(feat.get("occupancy", 10))
+            baseline = round(140.0 + occupancy * 12.0, 2)
+
+        return {
+            "source": "local-mock",
+            "building_id": building_id,
+            "horizon_minutes": 5,
+            "predicted_energy_w": round(baseline, 2),
+            "model_version": "local-baseline-v0",
+            "features_used": list(feat.keys()),
+        }
+
+    async def fetch_fog_metrics(self) -> dict[str, dict[str, Any]]:
+        results: dict[str, dict[str, Any]] = {}
+        for fog_id, base_url in self.fog_urls.items():
+            url = f"{base_url.rstrip('/')}/metrics"
+            try:
+                resp = await self._client.get(url)
+                if resp.status_code == 200:
+                    results[fog_id] = resp.json()
+            except httpx.HTTPError:
+                continue
+        return results
+
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> httpx.Response | None:
+        headers: dict[str, str] = {}
+        body_bytes = b""
+        if json_body is not None:
+            import json
+            body_bytes = json.dumps(json_body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        if self.sign_requests and self._session is not None:
+            credentials = self._session.get_credentials()
+            if credentials is not None:
+                frozen = credentials.get_frozen_credentials()
+                aws_req = AWSRequest(
+                    method=method,
+                    url=url,
+                    params=params,
+                    data=body_bytes or None,
+                    headers=dict(headers),
+                )
+                SigV4Auth(frozen, "execute-api", self.aws_region).add_auth(aws_req)
+                headers = dict(aws_req.headers)
+
+        try:
+            return await self._client.request(
+                method,
+                url,
+                params=params,
+                content=body_bytes or None,
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("Cloud request %s %s failed; using fallback: %s", method, url, exc)
+            return None
