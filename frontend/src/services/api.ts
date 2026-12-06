@@ -80,3 +80,32 @@ export function sendActuatorCommand(payload: {
     body: JSON.stringify(payload),
   })
 }
+
+export interface RoomInputs {
+  building_id: string
+  room_id: string
+  occupancy: number
+  temperature: number
+  co2: number
+}
+
+export function sendRoomEnvironment(payload: RoomInputs): Promise<{ command_id: string }> {
+  return requestJson('/api/rooms/environment', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function sendSensorState(payload: {
+  building_id: string
+  room_id: string
+  metric: string
+  enabled: boolean
+}): Promise<{ command_id: string }> {
+  return requestJson('/api/rooms/sensor', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function sendSimulationState(paused: boolean): Promise<{ command_id: string }> {
+  return requestJson('/api/system/simulation', { method: 'POST', body: JSON.stringify({ paused }) })
+}
+
+export function sendRoomMode(building_id: string, room_id: string, manual: boolean): Promise<{ command_id: string }> {
+  return requestJson('/api/rooms/mode', { method: 'POST', body: JSON.stringify({ building_id, room_id, manual }) })
+}

@@ -9,11 +9,74 @@ import time
 
 from edge.models.campus import Campus
 from edge.publisher import MqttPublisher
-from shared.schemas.events import ActuatorAck
+from shared.schemas.events import ActuatorAck, RoomControlAck, RoomControlCommand, SystemControlAck, SystemControlCommand
 from shared.schemas.mqtt_topics import MqttTopics
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
+
+
+def apply_system_control(runtime, topic, payload, publisher=None, lock=None):
+    if topic != MqttTopics.EDGE_SYSTEM_CONTROL:
+        return None
+    try:
+        cmd = SystemControlCommand.model_validate(payload)
+    except Exception as exc:
+        logger.warning("Invalid Edge system control: %s", exc)
+        return None
+    if lock is None:
+        runtime["paused"] = cmd.paused
+    else:
+        with lock:
+            runtime["paused"] = cmd.paused
+    ack = SystemControlAck(command_id=cmd.event_id, trace_id=cmd.trace_id, paused=cmd.paused, success=True)
+    if publisher and publisher.is_connected:
+        publisher.publish(MqttTopics.EDGE_SYSTEM_ACK, json.loads(ack.to_json()), qos=1)
+    return ack
+
+
+def apply_room_control(campus, topic, payload, publisher=None, lock=None):
+    """Apply a validated room input and acknowledge the state Edge actually changed."""
+    try:
+        cmd = RoomControlCommand.model_validate(payload)
+    except Exception as exc:
+        logger.warning("Invalid room control on %s: %s", topic, exc)
+        return None
+    if topic != MqttTopics.room_control(cmd.building_id, cmd.room_id):
+        logger.warning("Room control topic and payload differ: %s", topic)
+        return None
+
+    def apply():
+        room = campus.get_classroom(cmd.building_id, cmd.room_id)
+        if room is None:
+            raise ValueError("Aula no encontrada en Edge")
+        if cmd.control == "environment":
+            return room.set_environment(cmd.occupancy, cmd.temperature, cmd.co2)
+        if cmd.control == "mode":
+            room.manual_control = cmd.manual
+            return {"manual": room.manual_control}
+        room.set_sensor_enabled(cmd.sensor_metric, cmd.enabled)
+        return {cmd.sensor_metric: cmd.enabled}
+
+    success, applied, error = True, {}, None
+    try:
+        if lock is None:
+            applied = apply()
+        else:
+            with lock:
+                applied = apply()
+    except (ValueError, KeyError) as exc:
+        success, error = False, str(exc)
+    ack = RoomControlAck(
+        command_id=cmd.event_id, trace_id=cmd.trace_id, mode=cmd.mode,
+        building_id=cmd.building_id, room_id=cmd.room_id, control=cmd.control,
+        success=success, applied=applied, sensor_metric=cmd.sensor_metric,
+        enabled=cmd.enabled, manual=cmd.manual, error=error,
+    )
+    if publisher and publisher.is_connected:
+        publisher.publish(MqttTopics.room_control_ack(cmd.building_id, cmd.room_id),
+                          json.loads(ack.to_json()), qos=1)
+    return ack
 
 
 def apply_actuator_command(
@@ -37,11 +100,19 @@ def apply_actuator_command(
 
     success = False
     try:
+        def execute():
+            room = campus.get_classroom(building_id, room_id)
+            if room is None:
+                raise ValueError("Aula no encontrada en Edge")
+            if room.manual_control and payload.get("fog_id") != "control-plane":
+                raise ValueError("Aula en control manual")
+            campus.execute_command(room_id, actuator_type, action)
+
         if lock is not None:
             with lock:
-                campus.execute_command(room_id, actuator_type, action)
+                execute()
         else:
-            campus.execute_command(room_id, actuator_type, action)
+            execute()
         success = True
         logger.info("Executed command %s.%s -> %s", room_id, actuator_type, action)
     except ValueError as exc:
@@ -87,6 +158,7 @@ def main() -> None:
 
     campus = Campus(building_count=args.buildings, rooms_per_building=args.rooms)
     campus_lock = threading.Lock()
+    runtime = {"paused": False}
     summary = campus.get_summary()
 
     print("=" * 52)
@@ -109,8 +181,12 @@ def main() -> None:
             alt_host=args.mqtt_alt_host,
             alt_port=args.mqtt_alt_port,
             client_id="campuspulse-edge",
-            on_command=lambda topic, payload: apply_actuator_command(
-                campus, topic, payload, publisher=publisher, lock=campus_lock
+            on_command=lambda topic, payload: (
+                apply_system_control(runtime, topic, payload, publisher=publisher, lock=campus_lock)
+                if topic == MqttTopics.EDGE_SYSTEM_CONTROL else
+                apply_room_control(campus, topic, payload, publisher=publisher, lock=campus_lock)
+                if topic.endswith("/control") else
+                apply_actuator_command(campus, topic, payload, publisher=publisher, lock=campus_lock)
             ),
         )
         publisher.connect()
@@ -125,8 +201,11 @@ def main() -> None:
             start = time.monotonic()
 
             with campus_lock:
-                campus.update(args.interval)
-                events = campus.collect_events(args.mode)
+                if not runtime["paused"]:
+                    campus.update(args.interval)
+                    events = campus.collect_events(args.mode)
+                else:
+                    events = []
                 summary = campus.get_summary()
 
             tick += 1
@@ -152,7 +231,8 @@ def main() -> None:
                 "[Tick %04d] Events: %4d | People: %4d | Power: %7.2f W | "
                 "Total: %d | Published: %d%s",
                 tick, len(events), summary["occupancy"],
-                summary["energy"], total_events, published, mqtt_status,
+                summary["energy"], total_events, published,
+                f"{mqtt_status} | PAUSED" if runtime["paused"] else mqtt_status,
             )
 
             elapsed = time.monotonic() - start

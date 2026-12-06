@@ -1,4 +1,14 @@
 class MqttTopics:
+    EDGE_SYSTEM_CONTROL = "campus/edge/system/control"
+    EDGE_SYSTEM_ACK = "campus/edge/system/ack"
+    @staticmethod
+    def room_control(building_id: str, room_id: str) -> str:
+        return f"campus/building/{building_id}/room/{room_id}/control"
+
+    @staticmethod
+    def room_control_ack(building_id: str, room_id: str) -> str:
+        return f"campus/building/{building_id}/room/{room_id}/control/ack"
+
     @staticmethod
     def sensor_reading(building_id: str, room_id: str, metric: str) -> str:
         return f"campus/building/{building_id}/room/{room_id}/sensor/{metric}"

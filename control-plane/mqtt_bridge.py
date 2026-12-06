@@ -10,6 +10,7 @@ import paho.mqtt.client as mqtt
 from pydantic import ValidationError
 
 from shared.schemas.events import BaseEvent, parse_event
+from shared.schemas.mqtt_topics import MqttTopics
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,7 @@ class ControlPlaneMqttBridge:
                 self._connected = True
                 self._backoff = _BACKOFF_BASE
             client.subscribe("campus/building/#", qos=1)
+            client.subscribe(MqttTopics.EDGE_SYSTEM_ACK, qos=1)
             client.subscribe("campus/fog/+/heartbeat", qos=1)
             logger.info("Control Plane connected to MQTT at %s:%d", self._host, self._port)
         else:

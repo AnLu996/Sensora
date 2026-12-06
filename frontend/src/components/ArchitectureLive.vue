@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import type { ArchitectureSnapshot, HealthStatus } from '@/types/campus'
+import ArchitectureGraph from '@/components/ArchitectureGraph.vue'
+import type { ArchitectureSnapshot, CampusEvent, HealthStatus } from '@/types/campus'
 
 defineProps<{
   architecture: ArchitectureSnapshot
   health: HealthStatus | null
+  events: CampusEvent[]
 }>()
 
 function statusClass(status: string): string {
@@ -15,6 +17,9 @@ function statusClass(status: string): string {
 
 <template>
   <div>
+    <div class="page-heading"><div><p class="eyebrow">TOPOLOGÍA OBSERVADA</p><h2>Architecture Live</h2><p>Flujo de telemetría y estado disponible por capa.</p></div></div>
+    <ArchitectureGraph :architecture="architecture" :health="health" :events="events" />
+    <div class="card"><h3 class="section-title">Modo de procesamiento</h3><p class="helper-text">Fog-Cloud es el flujo local disponible. Cambiar a Cloud-only requiere `/api/system/mode` y el circuito de decisión síncrona; todavía no se puede seleccionar desde el panel.</p></div>
     <div class="card">
       <div class="building-section-head" style="margin-bottom: 14px">
         <h2 class="section-title" style="margin: 0">Flujo del sistema en tiempo real</h2>
@@ -28,7 +33,7 @@ function statusClass(status: string): string {
         </div>
         <div class="pipe-step">
           <strong>2. Mosquitto MQTT</strong>
-          <small>Puerto :18830 · {{ health?.mqtt_connected ? 'Conectado' : 'Desconectado' }}</small>
+          <small>Puerto local :18830 · {{ health?.mqtt_connected ? 'Conectado' : 'Desconectado' }}</small>
         </div>
         <div class="pipe-step">
           <strong>3. Fog Layer</strong>
@@ -36,7 +41,7 @@ function statusClass(status: string): string {
         </div>
         <div class="pipe-step">
           <strong>4. Control Plane</strong>
-          <small>FastAPI + WebSocket · Failover &lt; 15s</small>
+          <small>FastAPI + WebSocket · objetivo de failover &lt; 15s</small>
         </div>
         <div class="pipe-step">
           <strong>5. Cloud</strong>
@@ -46,6 +51,7 @@ function statusClass(status: string): string {
     </div>
 
     <div class="nodes-grid">
+      <div v-if="!architecture.nodes.length" class="card empty-state">Sin heartbeats Fog observados todavía.</div>
       <div v-for="node in architecture.nodes" :key="node.fog_id" class="card">
         <div class="room-tile-head" style="margin-bottom: 8px">
           <span class="room-name">{{ node.fog_id }}</span>

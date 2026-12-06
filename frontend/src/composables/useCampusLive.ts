@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   fetchArchitecture,
   fetchCampus,
@@ -7,6 +7,10 @@ import {
   fetchMetrics,
   getWebSocketUrl,
   sendActuatorCommand,
+  sendRoomEnvironment,
+  sendRoomMode,
+  sendSensorState,
+  sendSimulationState,
 } from '@/services/api'
 import type {
   ArchitectureSnapshot,
@@ -15,12 +19,14 @@ import type {
   HealthStatus,
   MetricsSummary,
 } from '@/types/campus'
+import { TELEMETRY_STALE_MS } from '@/utils/telemetry'
 
 const MAX_LIVE_EVENTS = 250
-const MAX_HISTORY_POINTS = 24
+const MAX_HISTORY_POINTS = 240
 
 export interface CampusHistoryPoint {
   ts: string
+  atMs: number
   energyW: number
   occupancy: number
   avgTemp: number | null
@@ -56,11 +62,29 @@ export function useCampusLive() {
   const events = ref<CampusEvent[]>([])
   const campusHistory = ref<CampusHistoryPoint[]>([])
   const roomHistory = ref<Record<string, Record<string, number[]>>>({})
+  const pendingCommands = ref<Record<string, string>>({})
+  const commandFeedback = ref<Record<string, string>>({})
+  const pendingControls = ref<Record<string, string>>({})
+  const controlFeedback = ref<Record<string, string>>({})
+  const initialLoading = ref(true)
+  const nowMs = ref(Date.now())
+  const lastSuccessfulPollAt = ref<number | null>(null)
+  const lastReadingAt = computed(() => Math.max(0, ...campus.value.buildings.flatMap((building) => building.rooms.map((room) => Date.parse(room.last_reading_at ?? (Object.keys(room.metrics).length ? room.last_updated ?? '' : '')) || 0))))
+  const connectionState = computed<'loading' | 'offline' | 'paused' | 'waiting' | 'stale' | 'live'>(() => {
+    if (initialLoading.value) return 'loading'
+    if (lastSuccessfulPollAt.value === null || nowMs.value - lastSuccessfulPollAt.value > 8_000) return 'offline'
+    if (!health.value?.mqtt_connected) return 'offline'
+    if (health.value?.simulation_paused) return 'paused'
+    if (!lastReadingAt.value) return 'waiting'
+    return nowMs.value - lastReadingAt.value > TELEMETRY_STALE_MS ? 'stale' : 'live'
+  })
 
   let ws: WebSocket | null = null
   let reconnectTimer: number | null = null
   let pollTimer: number | null = null
+  let clockTimer: number | null = null
   let stopped = false
+  let lastHistoryReadingAt = 0
 
   function pushRoomMetricHistory(roomId: string, metric: string, value: number): void {
     const existing = roomHistory.value[roomId] ?? {}
@@ -71,14 +95,17 @@ export function useCampusLive() {
 
   function pushCampusHistorySnapshot(): void {
     const snap = campus.value
-    if (snap.building_count === 0) return
+    const sourceReadingAt = lastReadingAt.value
+    if (snap.building_count === 0 || !sourceReadingAt || sourceReadingAt === lastHistoryReadingAt) return
+    lastHistoryReadingAt = sourceReadingAt
     const temps = snap.buildings
       .map((b) => b.avg_temperature)
       .filter((v): v is number => v !== null)
     const co2s = snap.buildings.map((b) => b.avg_co2).filter((v): v is number => v !== null)
 
     const point: CampusHistoryPoint = {
-      ts: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      ts: new Date(sourceReadingAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      atMs: sourceReadingAt,
       energyW: snap.total_energy_w,
       occupancy: snap.total_occupancy,
       avgTemp: temps.length ? Number((temps.reduce((a, v) => a + v, 0) / temps.length).toFixed(2)) : null,
@@ -100,9 +127,12 @@ export function useCampusLive() {
       architecture.value = a
       metrics.value = m
       pushCampusHistorySnapshot()
+      lastSuccessfulPollAt.value = Date.now()
       lastError.value = null
     } catch (err) {
       lastError.value = err instanceof Error ? err.message : 'Error conectando al Control Plane'
+    } finally {
+      initialLoading.value = false
     }
   }
 
@@ -149,24 +179,48 @@ export function useCampusLive() {
     ) {
       updateRoomMetric(ev.building_id, ev.room_id, ev.metric, ev.value, ev.unit ?? '', ev.timestamp)
       pushRoomMetricHistory(ev.room_id, ev.metric, ev.value)
+    } else if (ev.event_type === 'system_control_ack' && ev.paused !== undefined) {
+      if (pendingControls.value['system-simulation'] === ev.command_id || pendingControls.value['system-simulation'] === 'sending') {
+        delete pendingControls.value['system-simulation']
+        controlFeedback.value['system-simulation'] = ev.success ? (ev.paused ? 'Edge pausado' : 'Edge reanudado') : 'Edge rechazó el cambio'
+      }
+      if (ev.success && health.value) health.value.simulation_paused = ev.paused
+    } else if (
+      ev.event_type === 'room_control_ack' && ev.room_id && ev.control
+    ) {
+      const key = ev.control === 'sensor' ? `${ev.room_id}-sensor-${ev.sensor_metric}` : ev.control === 'mode' ? `${ev.room_id}-mode` : `${ev.room_id}-environment`
+      if (pendingControls.value[key] === ev.command_id || pendingControls.value[key] === 'sending') {
+        delete pendingControls.value[key]
+        controlFeedback.value[key] = ev.success ? 'Aplicado por Edge' : (ev.error ?? 'Edge rechazó el cambio')
+      }
+      if (ev.success && ev.control === 'sensor' && ev.building_id && ev.sensor_metric) {
+        const room = ensureRoom(ev.building_id, ev.room_id).room
+        room.sensor_enabled ??= {}
+        room.sensor_enabled[ev.sensor_metric] = Boolean(ev.enabled)
+      }
+      if (ev.success && ev.control === 'mode' && ev.building_id && ev.manual !== undefined) {
+        ensureRoom(ev.building_id, ev.room_id).room.manual_control = ev.manual
+      }
     } else if (
       ev.event_type === 'actuator_command' &&
-      ev.building_id &&
-      ev.room_id &&
-      ev.actuator_type &&
-      ev.action
+      ev.room_id && ev.actuator_type
     ) {
-      updateRoomActuator(ev.building_id, ev.room_id, ev.actuator_type, ev.action === 'on')
+      const key = `${ev.room_id}-${ev.actuator_type}`
+      if (commandFeedback.value[key] !== 'Confirmado por Edge') {
+        pendingCommands.value[key] = ev.action ?? 'pendiente'
+      }
     } else if (
       ev.event_type === 'actuator_ack' &&
       ev.building_id &&
       ev.room_id &&
       ev.actuator_id &&
-      ev.action &&
-      ev.success
+      ev.action
     ) {
       const actuatorType = ev.actuator_id.replace(`${ev.room_id}-`, '')
-      updateRoomActuator(ev.building_id, ev.room_id, actuatorType, ev.action === 'on')
+      const key = `${ev.room_id}-${actuatorType}`
+      delete pendingCommands.value[key]
+      commandFeedback.value[key] = ev.success ? 'Confirmado por Edge' : 'Edge rechazó la orden'
+      if (ev.success) updateRoomActuator(ev.building_id, ev.room_id, actuatorType, ev.action === 'on')
     } else if (ev.event_type === 'fog_heartbeat' && ev.fog_id) {
       const node = architecture.value.nodes.find((n) => n.fog_id === ev.fog_id)
       if (node) {
@@ -203,6 +257,7 @@ export function useCampusLive() {
         metrics: {},
         units: {},
         actuators: { ventilation: false, ac: false, lighting: true },
+        sensor_enabled: { temperature: true, co2: true, occupancy: true, energy: true },
         last_updated: null,
       }
       building.rooms.push(room)
@@ -253,8 +308,11 @@ export function useCampusLive() {
   ): void {
     const { room } = ensureRoom(buildingId, roomId)
     room.metrics[metric] = value
+    room.metric_updated_at ??= {}
+    room.metric_updated_at[metric] = timestamp
     if (unit) room.units[metric] = unit
     room.last_updated = timestamp
+    room.last_reading_at = timestamp
     recomputeBuildingTotals()
   }
 
@@ -327,16 +385,75 @@ export function useCampusLive() {
     currentState: boolean,
   ): Promise<void> {
     const action = currentState ? 'off' : 'on'
-    await sendActuatorCommand({
-      building_id: buildingId,
-      room_id: roomId,
-      actuator_type: actuatorType,
-      action,
-    })
+    const key = `${roomId}-${actuatorType}`
+    commandFeedback.value[key] = ''
+    pendingCommands.value[key] = action
+    try {
+      const result = await sendActuatorCommand({
+        building_id: buildingId,
+        room_id: roomId,
+        actuator_type: actuatorType,
+        action,
+      })
+      if (!result.published_mqtt) {
+        delete pendingCommands.value[key]
+        commandFeedback.value[key] = 'MQTT desconectado: orden no entregada'
+        return
+      }
+      window.setTimeout(() => {
+        if (pendingCommands.value[key] === action) {
+          delete pendingCommands.value[key]
+          commandFeedback.value[key] = 'Sin confirmación de Edge'
+        }
+      }, 6000)
+    } catch (error) {
+      delete pendingCommands.value[key]
+      commandFeedback.value[key] = error instanceof Error ? error.message : 'No se pudo enviar la orden'
+    }
+  }
+
+  async function sendControl(key: string, request: () => Promise<{ command_id: string }>): Promise<void> {
+    pendingControls.value[key] = 'sending'
+    controlFeedback.value[key] = 'Enviando orden…'
+    try {
+      const result = await request()
+      if (pendingControls.value[key] === 'sending') pendingControls.value[key] = result.command_id
+      if (pendingControls.value[key]) controlFeedback.value[key] = 'Esperando confirmación de Edge…'
+      window.setTimeout(() => {
+        if (pendingControls.value[key] === result.command_id) {
+          delete pendingControls.value[key]
+          controlFeedback.value[key] = 'Sin confirmación de Edge'
+        }
+      }, 8000)
+    } catch (error) {
+      delete pendingControls.value[key]
+      controlFeedback.value[key] = error instanceof Error ? error.message : 'No se pudo enviar el cambio'
+    }
+  }
+
+  function setRoomEnvironment(buildingId: string, roomId: string, occupancy: number, temperature: number, co2: number) {
+    return sendControl(`${roomId}-environment`, () => sendRoomEnvironment({
+      building_id: buildingId, room_id: roomId, occupancy, temperature, co2,
+    }))
+  }
+
+  function setSensorState(buildingId: string, roomId: string, metric: string, enabled: boolean) {
+    return sendControl(`${roomId}-sensor-${metric}`, () => sendSensorState({
+      building_id: buildingId, room_id: roomId, metric, enabled,
+    }))
+  }
+
+  function setSimulationPaused(paused: boolean) {
+    return sendControl('system-simulation', () => sendSimulationState(paused))
+  }
+
+  function setRoomMode(buildingId: string, roomId: string, manual: boolean) {
+    return sendControl(`${roomId}-mode`, () => sendRoomMode(buildingId, roomId, manual))
   }
 
   onMounted(() => {
     stopped = false
+    clockTimer = window.setInterval(() => { nowMs.value = Date.now() }, 1000)
     void refreshAll()
     void loadInitialEvents()
     connectWs()
@@ -349,6 +466,7 @@ export function useCampusLive() {
     stopped = true
     if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
     if (pollTimer !== null) window.clearInterval(pollTimer)
+    if (clockTimer !== null) window.clearInterval(clockTimer)
     ws?.close()
   })
 
@@ -362,7 +480,19 @@ export function useCampusLive() {
     events,
     campusHistory,
     roomHistory,
+    pendingCommands,
+    commandFeedback,
+    pendingControls,
+    controlFeedback,
+    initialLoading,
+    nowMs,
+    connectionState,
+    lastSuccessfulPollAt,
     refreshAll,
     toggleActuator,
+    setRoomEnvironment,
+    setSensorState,
+    setSimulationPaused,
+    setRoomMode,
   }
 }

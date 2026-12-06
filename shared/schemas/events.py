@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class EventType(str, Enum):
@@ -18,6 +18,10 @@ class EventType(str, Enum):
     FAILOVER_EVENT = "failover_event"
     PREDICTION = "prediction"
     TRACE_SPAN = "trace_span"
+    ROOM_CONTROL_COMMAND = "room_control_command"
+    ROOM_CONTROL_ACK = "room_control_ack"
+    SYSTEM_CONTROL_COMMAND = "system_control_command"
+    SYSTEM_CONTROL_ACK = "system_control_ack"
 
 
 class Mode(str, Enum):
@@ -109,6 +113,57 @@ class ActuatorAck(BaseEvent):
     fog_id: str
 
 
+class RoomControlCommand(BaseEvent):
+    event_type: Literal[EventType.ROOM_CONTROL_COMMAND] = EventType.ROOM_CONTROL_COMMAND
+    building_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    room_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    control: Literal["environment", "sensor", "mode"]
+    occupancy: int | None = Field(default=None, ge=0, le=40)
+    temperature: float | None = Field(default=None, ge=10, le=45, allow_inf_nan=False)
+    co2: float | None = Field(default=None, ge=350, le=5000, allow_inf_nan=False)
+    sensor_metric: Literal["temperature", "co2", "occupancy", "energy"] | None = None
+    enabled: bool | None = None
+    manual: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_control(self):
+        if self.control == "environment" and all(
+            value is None for value in (self.occupancy, self.temperature, self.co2)
+        ):
+            raise ValueError("At least one environment value is required")
+        if self.control == "sensor" and (self.sensor_metric is None or self.enabled is None):
+            raise ValueError("Sensor metric and enabled state are required")
+        if self.control == "mode" and self.manual is None:
+            raise ValueError("Manual mode state is required")
+        return self
+
+
+class RoomControlAck(BaseEvent):
+    event_type: Literal[EventType.ROOM_CONTROL_ACK] = EventType.ROOM_CONTROL_ACK
+    command_id: str
+    building_id: str
+    room_id: str
+    control: Literal["environment", "sensor", "mode"]
+    success: bool
+    applied: dict[str, float | int | bool] = Field(default_factory=dict)
+    sensor_metric: str | None = None
+    enabled: bool | None = None
+    manual: bool | None = None
+    error: str | None = None
+
+
+class SystemControlCommand(BaseEvent):
+    event_type: Literal[EventType.SYSTEM_CONTROL_COMMAND] = EventType.SYSTEM_CONTROL_COMMAND
+    paused: bool
+
+
+class SystemControlAck(BaseEvent):
+    event_type: Literal[EventType.SYSTEM_CONTROL_ACK] = EventType.SYSTEM_CONTROL_ACK
+    command_id: str
+    paused: bool
+    success: bool
+
+
 class FogHeartbeat(BaseEvent):
     event_type: EventType = EventType.FOG_HEARTBEAT
     fog_id: str
@@ -156,6 +211,10 @@ EVENT_REGISTRY: dict[EventType, type[BaseEvent]] = {
     EventType.FAILOVER_EVENT: FailoverEvent,
     EventType.PREDICTION: Prediction,
     EventType.TRACE_SPAN: TraceSpan,
+    EventType.ROOM_CONTROL_COMMAND: RoomControlCommand,
+    EventType.ROOM_CONTROL_ACK: RoomControlAck,
+    EventType.SYSTEM_CONTROL_COMMAND: SystemControlCommand,
+    EventType.SYSTEM_CONTROL_ACK: SystemControlAck,
 }
 
 

@@ -11,6 +11,7 @@ class Classroom:
         self.building_id = building_id
         self.room_id = room_id
         self.capacity = 40
+        self.manual_control = False
 
         # Initial environmental conditions
         self.temperature = random.uniform(21, 25)
@@ -132,3 +133,19 @@ class Classroom:
             raise ValueError("Unknown actuator")
 
         return self.actuators[actuator_type].execute(action)
+
+    def set_environment(self, occupancy=None, temperature=None, co2=None):
+        if occupancy is not None:
+            self.occupancy = occupancy
+        if temperature is not None:
+            self.temperature = temperature
+        if co2 is not None:
+            self.co2 = co2
+        return {key: getattr(self, key) for key in ("occupancy", "temperature", "co2")}
+
+    def set_sensor_enabled(self, metric, enabled):
+        sensor = self.sensors[metric]
+        if enabled:
+            sensor.reconnect()
+        else:
+            sensor.disconnect()

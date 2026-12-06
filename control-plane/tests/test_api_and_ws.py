@@ -8,7 +8,7 @@ from main import ControlPlaneService, create_app
 from mqtt_bridge import ControlPlaneMqttBridge
 from state import CampusStateStore
 
-from shared.schemas.events import FogHeartbeat, SensorReading
+from shared.schemas.events import FogHeartbeat, SensorReading, RoomControlAck, SystemControlAck
 
 
 def test_control_plane_rest_and_websocket_live_broadcast():
@@ -21,6 +21,7 @@ def test_control_plane_rest_and_websocket_live_broadcast():
             "mqtt_connected": False,
             "cloud_mode": "local-mock",
             "ws_clients": 0,
+            "simulation_paused": None,
         }
 
         with client.websocket_connect("/ws/events") as ws:
@@ -54,6 +55,8 @@ def test_control_plane_rest_and_websocket_live_broadcast():
         campus = client.get("/api/campus").json()
         assert campus["building_count"] == 1
         assert campus["buildings"][0]["avg_temperature"] == 24.5
+        assert campus["buildings"][0]["rooms"][0]["last_reading_at"] == reading.timestamp.isoformat().replace('+00:00', 'Z')
+        assert campus["buildings"][0]["rooms"][0]["metric_updated_at"]["temperature"] == campus["buildings"][0]["rooms"][0]["last_reading_at"]
 
         arch = client.get("/api/architecture").json()
         assert arch["cloud_mode"] == "local-mock"
@@ -97,6 +100,92 @@ def test_mqtt_bridge_parses_events_and_ignores_invalid():
     assert bridge.handle_raw_message("campus/building/B/room/B102/sensor/co2", reading.to_json()) is not None
     assert bridge.handle_raw_message("campus/building/B/room/B102/sensor/co2", "{bad") is None
     assert len(seen) == 1
+
+
+def test_room_control_api_validates_and_requires_broker():
+    svc = ControlPlaneService(api_gateway_url="", enable_mqtt=False)
+    with TestClient(create_app(svc)) as client:
+        payload = {"building_id": "A", "room_id": "A101", "occupancy": 28, "temperature": 25, "co2": 800}
+        assert client.post("/api/rooms/environment", json=payload).status_code == 503
+        assert client.post("/api/rooms/environment", json={**payload, "occupancy": 41}).status_code == 422
+        assert client.post("/api/rooms/sensor", json={"building_id": "A", "room_id": "A101", "metric": "co2", "enabled": False}).status_code == 503
+
+
+def test_room_control_api_publishes_typed_command():
+    class FakeMqtt:
+        is_connected = True
+        published = []
+
+        def connect(self):
+            pass
+
+        def disconnect(self):
+            pass
+
+        def publish_event(self, topic, event, qos=1):
+            self.published.append((topic, event, qos))
+            return True
+
+    svc = ControlPlaneService(api_gateway_url="", enable_mqtt=False)
+    fake = FakeMqtt()
+    svc.mqtt = fake
+    with TestClient(create_app(svc)) as client:
+        response = client.post("/api/rooms/environment", json={
+            "building_id": "A", "room_id": "A101", "occupancy": 24,
+            "temperature": 26, "co2": 900,
+        })
+        assert response.status_code == 200
+        topic, cmd, qos = fake.published[0]
+        assert topic == "campus/building/A/room/A101/control"
+        assert cmd.event_id == response.json()["command_id"]
+        assert (cmd.occupancy, cmd.temperature, cmd.co2, qos) == (24, 26, 900, 1)
+        assert client.get("/api/campus").json()["buildings"][0]["rooms"][0]["metrics"] == {}
+
+        mode_response = client.post("/api/rooms/mode", json={"building_id": "A", "room_id": "A101", "manual": True})
+        assert mode_response.status_code == 200
+        assert fake.published[-1][1].control == "mode"
+        assert client.get("/api/campus").json()["buildings"][0]["rooms"][0]["manual_control"] is False
+        svc.state.apply_event(RoomControlAck(command_id=mode_response.json()["command_id"], building_id="A", room_id="A101", control="mode", manual=True, success=True))
+        assert client.get("/api/campus").json()["buildings"][0]["rooms"][0]["manual_control"] is True
+
+
+def test_sensor_ack_updates_snapshot_only_on_success():
+    store = CampusStateStore()
+    common = {"command_id": "cmd-1", "building_id": "A", "room_id": "A101",
+              "control": "sensor", "sensor_metric": "co2", "enabled": False}
+    store.apply_event(RoomControlAck(**common, success=False))
+    assert store.get_campus_snapshot()["buildings"][0]["rooms"][0]["sensor_enabled"]["co2"] is True
+    store.apply_event(RoomControlAck(**common, success=True))
+    assert store.get_campus_snapshot()["buildings"][0]["rooms"][0]["sensor_enabled"]["co2"] is False
+
+
+def test_simulation_pause_requires_mqtt_and_ack_to_change_effective_state():
+    class FakeMqtt:
+        is_connected = True
+        published = []
+
+        def connect(self):
+            pass
+
+        def disconnect(self):
+            pass
+
+        def publish_event(self, topic, event, qos=1):
+            self.published.append((topic, event, qos))
+            return True
+
+    svc = ControlPlaneService(api_gateway_url="", enable_mqtt=False)
+    with TestClient(create_app(svc)) as client:
+        assert client.post("/api/system/simulation", json={"paused": True}).status_code == 503
+        fake = FakeMqtt()
+        svc.mqtt = fake
+        response = client.post("/api/system/simulation", json={"paused": True})
+        assert response.status_code == 200
+        topic, command, qos = fake.published[0]
+        assert (topic, qos, command.paused) == ("campus/edge/system/control", 1, True)
+        assert client.get("/api/health").json()["simulation_paused"] is None
+        svc.state.apply_event(SystemControlAck(command_id=command.event_id, paused=True, success=True))
+        assert client.get("/api/health").json()["simulation_paused"] is True
 
 
 @pytest.mark.asyncio

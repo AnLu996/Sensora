@@ -22,11 +22,12 @@ from failover import FogCoordinator
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from mqtt_bridge import ControlPlaneMqttBridge
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
+from typing import Literal
 from state import CampusStateStore
 
 from shared.config import settings
-from shared.schemas.events import ActuatorCommand, BaseEvent, FogHeartbeat
+from shared.schemas.events import ActuatorCommand, BaseEvent, FogHeartbeat, RoomControlCommand, SystemControlCommand
 from shared.schemas.mqtt_topics import MqttTopics
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,37 @@ class ActuatorRequest(BaseModel):
     room_id: str
     actuator_type: str
     action: str  # "on" | "off"
+
+
+class EnvironmentRequest(BaseModel):
+    building_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    room_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    occupancy: int | None = Field(default=None, ge=0, le=40)
+    temperature: float | None = Field(default=None, ge=10, le=45, allow_inf_nan=False)
+    co2: float | None = Field(default=None, ge=350, le=5000, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def require_input(self):
+        if all(value is None for value in (self.occupancy, self.temperature, self.co2)):
+            raise ValueError("Provide at least one input")
+        return self
+
+
+class SensorStateRequest(BaseModel):
+    building_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    room_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    metric: Literal["temperature", "co2", "occupancy", "energy"]
+    enabled: bool
+
+
+class RoomModeRequest(BaseModel):
+    building_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    room_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    manual: bool
+
+
+class SimulationRequest(BaseModel):
+    paused: bool
 
 
 class PredictionRequest(BaseModel):
@@ -170,6 +202,7 @@ class ControlPlaneService:
             "mqtt_connected": self.mqtt.is_connected if self.mqtt else False,
             "cloud_mode": "cloud" if self.cloud.cloud_enabled else "local-mock",
             "ws_clients": self.ws_hub.client_count,
+            "simulation_paused": self.state.simulation_paused,
         }
 
 
@@ -272,6 +305,54 @@ def create_app(service: ControlPlaneService | None = None) -> FastAPI:
         published = svc.mqtt.publish_event(topic, cmd, qos=1) if svc.mqtt else False
         await svc.handle_event(cmd)
         return {"published_mqtt": published, "command": cmd.model_dump(mode="json")}
+
+    @app.post("/api/rooms/environment")
+    async def set_room_environment(req: EnvironmentRequest) -> dict[str, Any]:
+        cmd = RoomControlCommand(
+            building_id=req.building_id, room_id=req.room_id, control="environment",
+            occupancy=req.occupancy, temperature=req.temperature, co2=req.co2,
+        )
+        topic = MqttTopics.room_control(req.building_id, req.room_id)
+        published = svc.mqtt.publish_event(topic, cmd, qos=1) if svc.mqtt else False
+        if not published:
+            raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
+        await svc.handle_event(cmd)
+        return {"published_mqtt": True, "command_id": cmd.event_id}
+
+    @app.post("/api/rooms/sensor")
+    async def set_room_sensor(req: SensorStateRequest) -> dict[str, Any]:
+        cmd = RoomControlCommand(
+            building_id=req.building_id, room_id=req.room_id, control="sensor",
+            sensor_metric=req.metric, enabled=req.enabled,
+        )
+        topic = MqttTopics.room_control(req.building_id, req.room_id)
+        published = svc.mqtt.publish_event(topic, cmd, qos=1) if svc.mqtt else False
+        if not published:
+            raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
+        await svc.handle_event(cmd)
+        return {"published_mqtt": True, "command_id": cmd.event_id}
+
+    @app.post("/api/system/simulation")
+    async def set_simulation(req: SimulationRequest) -> dict[str, Any]:
+        cmd = SystemControlCommand(paused=req.paused)
+        published = svc.mqtt.publish_event(MqttTopics.EDGE_SYSTEM_CONTROL, cmd, qos=1) if svc.mqtt else False
+        if not published:
+            raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
+        await svc.handle_event(cmd)
+        return {"published_mqtt": True, "command_id": cmd.event_id}
+
+    @app.post("/api/rooms/mode")
+    async def set_room_mode(req: RoomModeRequest) -> dict[str, Any]:
+        cmd = RoomControlCommand(
+            building_id=req.building_id, room_id=req.room_id,
+            control="mode", manual=req.manual,
+        )
+        topic = MqttTopics.room_control(req.building_id, req.room_id)
+        published = svc.mqtt.publish_event(topic, cmd, qos=1) if svc.mqtt else False
+        if not published:
+            raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
+        await svc.handle_event(cmd)
+        return {"published_mqtt": True, "command_id": cmd.event_id}
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket) -> None:

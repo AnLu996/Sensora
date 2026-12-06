@@ -1,6 +1,8 @@
 
 from edge.models.campus import Campus
-from edge.simulator import apply_actuator_command
+from edge.simulator import apply_actuator_command, apply_room_control, apply_system_control
+from shared.schemas.events import RoomControlCommand, SystemControlCommand
+from shared.schemas.mqtt_topics import MqttTopics
 import random
 import pytest
 
@@ -136,3 +138,60 @@ def test_apply_actuator_command_executes_and_acks():
         )
         is None
     )
+
+
+def test_room_controls_change_edge_and_sensor_emission():
+    campus = Campus(1, 1)
+    room = campus.get_classroom("A", "A101")
+    topic = MqttTopics.room_control("A", "A101")
+
+    environment = RoomControlCommand(
+        building_id="A", room_id="A101", control="environment",
+        occupancy=32, temperature=30.5, co2=1800,
+    )
+    ack = apply_room_control(campus, topic, environment.model_dump(mode="json"))
+    assert ack.success and ack.command_id == environment.event_id
+    assert (room.occupancy, room.temperature, room.co2) == (32, 30.5, 1800)
+    assert ack.applied["co2"] == 1800
+
+    off = RoomControlCommand(
+        building_id="A", room_id="A101", control="sensor",
+        sensor_metric="co2", enabled=False,
+    )
+    assert apply_room_control(campus, topic, off.model_dump(mode="json")).success
+    assert "co2" not in {event["metric"] for event in room.collect_events()}
+    on = off.model_copy(update={"enabled": True})
+    assert apply_room_control(campus, topic, on.model_dump(mode="json")).success
+    assert "co2" in {event["metric"] for event in room.collect_events()}
+
+    assert apply_room_control(campus, topic, {**environment.model_dump(mode="json"), "occupancy": 41}) is None
+    assert room.occupancy == 32
+    assert apply_room_control(campus, MqttTopics.room_control("B", "B101"), environment.model_dump(mode="json")) is None
+
+
+def test_system_pause_requires_valid_topic_and_returns_ack():
+    runtime = {"paused": False}
+    command = SystemControlCommand(paused=True)
+    ack = apply_system_control(runtime, MqttTopics.EDGE_SYSTEM_CONTROL, command.model_dump(mode="json"))
+    assert runtime["paused"] is True
+    assert ack.success and ack.command_id == command.event_id
+    assert apply_system_control(runtime, "wrong/topic", command.model_dump(mode="json")) is None
+    assert runtime["paused"] is True
+
+
+def test_manual_mode_rejects_fog_command_and_accepts_operator_command():
+    campus = Campus(1, 1)
+    room = campus.get_classroom("A", "A101")
+    command = RoomControlCommand(building_id="A", room_id="A101", control="mode", manual=True)
+    ack = apply_room_control(campus, MqttTopics.room_control("A", "A101"), command.model_dump(mode="json"))
+    assert ack.success and ack.applied == {"manual": True}
+    assert room.manual_control is True
+
+    payload = {"building_id": "A", "room_id": "A101", "actuator_type": "ac", "action": "on", "fog_id": "fog-a"}
+    rejected = apply_actuator_command(campus, MqttTopics.actuator_command("A", "A101", "ac"), payload)
+    assert rejected.success is False
+    assert room.actuators["ac"].state is False
+
+    accepted = apply_actuator_command(campus, MqttTopics.actuator_command("A", "A101", "ac"), {**payload, "fog_id": "control-plane"})
+    assert accepted.success is True
+    assert room.actuators["ac"].state is True

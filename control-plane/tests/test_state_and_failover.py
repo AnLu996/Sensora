@@ -2,6 +2,7 @@ from failover import FogCoordinator
 from state import CampusStateStore
 
 from shared.schemas.events import (
+    ActuatorAck,
     ActuatorCommand,
     AnomalyDetected,
     FogHeartbeat,
@@ -59,12 +60,17 @@ def test_campus_state_tracks_readings_actuators_and_queries():
     assert campus["room_count"] == 1
     assert campus["total_energy_w"] == 850.0
     room = campus["buildings"][0]["rooms"][0]
-    assert room["actuators"]["ac"] is True
+    assert room["actuators"]["ac"] is False
+    store.apply_event(ActuatorAck(
+        trace_id=cmd.trace_id, building_id="A", room_id="A101",
+        actuator_id="A101-ac", action="on", success=True, fog_id="fog-a",
+    ))
+    assert store.get_campus_snapshot()["buildings"][0]["rooms"][0]["actuators"]["ac"] is True
     assert room["metrics"]["temperature"] == 29.5
     assert len(campus["recent_anomalies"]) == 1
 
     traced = store.query_events(trace_id=r1.trace_id)
-    assert len(traced) == 3
+    assert len(traced) == 4
     assert store.get_event(cmd.event_id)["event_type"] == "actuator_command"
 
 

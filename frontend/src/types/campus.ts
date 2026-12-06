@@ -12,8 +12,12 @@ export interface RoomSnapshot {
   room_id: string
   metrics: Record<string, number>
   units: Record<string, string>
+  metric_updated_at?: Record<string, string>
   actuators: RoomActuators
+  sensor_enabled?: Record<string, boolean>
+  manual_control?: boolean
   last_updated: string | null
+  last_reading_at?: string | null
 }
 
 export interface BuildingSummary {
@@ -45,6 +49,14 @@ export interface CampusEvent {
   actuator_type?: string
   action?: 'on' | 'off'
   success?: boolean
+  command_id?: string
+  control?: 'environment' | 'sensor' | 'mode'
+  sensor_metric?: string
+  enabled?: boolean
+  manual?: boolean
+  paused?: boolean
+  applied?: Record<string, number | boolean>
+  error?: string | null
   active_sensors?: number
   epoch?: number
   status?: string
@@ -110,6 +122,7 @@ export interface HealthStatus {
   mqtt_connected: boolean
   cloud_mode: CloudMode
   ws_clients: number
+  simulation_paused?: boolean | null
 }
 
 export interface MetricsSummary {

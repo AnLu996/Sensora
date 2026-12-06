@@ -13,6 +13,9 @@ from shared.schemas.events import (
     FailoverEvent,
     SensorAggregate,
     SensorReading,
+    RoomControlCommand,
+    RoomControlAck,
+    SystemControlAck,
 )
 
 
@@ -22,10 +25,16 @@ class RoomSnapshot:
     room_id: str
     metrics: dict[str, float] = field(default_factory=dict)
     units: dict[str, str] = field(default_factory=dict)
+    metric_updated_at: dict[str, str] = field(default_factory=dict)
     actuators: dict[str, bool] = field(
         default_factory=lambda: {"ventilation": False, "ac": False, "lighting": True}
     )
     last_updated: str | None = None
+    last_reading_at: str | None = None
+    sensor_enabled: dict[str, bool] = field(default_factory=lambda: {
+        "temperature": True, "co2": True, "occupancy": True, "energy": True
+    })
+    manual_control: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -33,8 +42,12 @@ class RoomSnapshot:
             "room_id": self.room_id,
             "metrics": dict(self.metrics),
             "units": dict(self.units),
+            "metric_updated_at": dict(self.metric_updated_at),
             "actuators": dict(self.actuators),
             "last_updated": self.last_updated,
+            "last_reading_at": self.last_reading_at,
+            "sensor_enabled": dict(self.sensor_enabled),
+            "manual_control": self.manual_control,
         }
 
 
@@ -48,6 +61,7 @@ class CampusStateStore:
         self._counts_by_type: dict[str, int] = {}
         self._active_sensors: dict[str, str] = {}
         self._anomalies: deque[dict[str, Any]] = deque(maxlen=100)
+        self.simulation_paused: bool | None = None
 
     def apply_event(self, event: BaseEvent) -> dict[str, Any]:
         serialized = event.model_dump(mode="json")
@@ -57,12 +71,25 @@ class CampusStateStore:
             room = self._get_or_create_room(event.building_id, event.room_id)
             room.metrics[event.metric] = event.value
             room.units[event.metric] = event.unit
+            room.metric_updated_at[event.metric] = serialized["timestamp"]
             room.last_updated = serialized["timestamp"]
+            room.last_reading_at = serialized["timestamp"]
             self._active_sensors[event.sensor_id] = serialized["timestamp"]
         elif isinstance(event, ActuatorCommand):
             room = self._get_or_create_room(event.building_id, event.room_id)
-            room.actuators[event.actuator_type] = event.action == "on"
-            room.last_updated = serialized["timestamp"]
+            # An issued command is not a confirmed physical/virtual state.
+            # Keep it in event history; only a successful Edge ACK changes the snapshot.
+        elif isinstance(event, RoomControlCommand):
+            self._get_or_create_room(event.building_id, event.room_id)
+        elif isinstance(event, RoomControlAck):
+            room = self._get_or_create_room(event.building_id, event.room_id)
+            if event.success and event.control == "sensor" and event.sensor_metric is not None:
+                room.sensor_enabled[event.sensor_metric] = bool(event.enabled)
+            if event.success and event.control == "mode" and event.manual is not None:
+                room.manual_control = event.manual
+        elif isinstance(event, SystemControlAck):
+            if event.success:
+                self.simulation_paused = event.paused
         elif isinstance(event, ActuatorAck):
             room = self._get_or_create_room(event.building_id, event.room_id)
             if event.success:

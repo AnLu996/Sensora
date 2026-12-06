@@ -1,144 +1,78 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { requestPrediction } from '@/services/api'
-import type { CampusSnapshot, MetricsSummary, PredictionResponse } from '@/types/campus'
+import type { CampusSnapshot, MetricsSummary } from '@/types/campus'
 
 const props = defineProps<{
   metrics: MetricsSummary
   campus: CampusSnapshot
+  mqttConnected: boolean
+  pendingControls: Record<string, string>
+  controlFeedback: Record<string, string>
+  onSetEnvironment: (buildingId: string, roomId: string, occupancy: number, temperature: number, co2: number) => Promise<void>
+  onSetSensor: (buildingId: string, roomId: string, metric: string, enabled: boolean) => Promise<void>
 }>()
-
-const selectedBuilding = ref('A')
-const occupancyInput = ref(18)
-const prediction = ref<PredictionResponse | null>(null)
-const loadingPred = ref(false)
-
-const eventDistribution = computed(() => {
-  const entries = Object.entries(props.metrics.counts_by_type).sort((a, b) => b[1] - a[1])
-  const maxVal = entries[0]?.[1] ?? 1
-  return entries.map(([type, count]) => ({
-    type,
-    count,
-    pct: Math.max(4, Math.round((count / maxVal) * 100)),
-  }))
-})
-
-const currentBuildingEnergy = computed(() => {
-  const found = props.campus.buildings.find((b) => b.building_id === selectedBuilding.value)
-  return found?.total_energy_w ?? 0
-})
-
-const plannedExperiments = [
-  { id: 'E1', name: 'Latencia Cloud-only vs Fog-Cloud', status: 'Pendiente k6/Cloud', cls: 'warn' },
-  { id: 'E2', name: 'Reducción de tráfico hacia Cloud (~93%)', status: 'Fog listo en local', cls: 'ok' },
-  { id: 'E3', name: 'Desconexión 60s + recovery Outbox SQLite', status: 'Verificado en Fog', cls: 'ok' },
-  { id: 'E4', name: 'Failover Fog (< 15s)', status: 'Verificado en Control Plane', cls: 'ok' },
-  { id: 'E5', name: 'Escalabilidad 48 / 100 / 500 / 1000 sensores', status: 'Pendiente k6', cls: 'warn' },
-  { id: 'E6', name: 'Predicción ML Ridge vs baseline', status: 'Fallback local-mock activo', cls: 'violet' },
-  { id: 'E7', name: 'Spike 0 → 1000 sensores en 10s', status: 'Pendiente k6', cls: 'warn' },
-  { id: 'E8', name: 'Soak 200 sensores 10 min', status: 'Pendiente k6', cls: 'warn' },
+const experiments = [
+  { id: 'E1', name: 'Latencia Fog-Cloud vs Cloud-only', requirement: 'Modo Cloud-only y timestamps lectura → ACK', kind: 'Comparación' },
+  { id: 'E2', name: 'Tráfico hacia AWS', requirement: 'Contadores de bytes y confirmaciones de ingestión', kind: 'Comparación' },
+  { id: 'E3', name: 'Desconexión y recuperación', requirement: 'Control del enlace Cloud y métricas del outbox', kind: 'Resiliencia' },
+  { id: 'E4', name: 'Caída de un nodo Fog', requirement: 'Control de contenedores y medición de reasignación', kind: 'Resiliencia' },
+  { id: 'E5', name: 'Escalabilidad 48–1000 sensores', requirement: 'Generador de carga y registro de p95', kind: 'Carga' },
+  { id: 'E6', name: 'Predicción contra baseline', requirement: 'Modelo entrenado y conjunto de evaluación', kind: 'ML' },
+  { id: 'E7', name: 'Idempotencia', requirement: 'Reenvío controlado por event_id y consulta Cloud', kind: 'Confiabilidad' },
+  { id: 'E8', name: 'Mensaje inválido', requirement: 'Inyección controlada y registro de rechazo', kind: 'Confiabilidad' },
 ]
-
-async function runPrediction() {
-  loadingPred.value = true
-  try {
-    prediction.value = await requestPrediction(selectedBuilding.value, {
-      occupancy: occupancyInput.value,
-    })
-  } finally {
-    loadingPred.value = false
+const selected = ref(experiments[0]!)
+const theoreticalRaw = computed(() => props.metrics.known_sensors * 3600 / 2)
+const theoreticalAggregates = computed(() => props.metrics.known_sensors * 3600 / 30)
+const buildingId = ref('A')
+const roomId = ref('A101')
+const action = ref<'occupancy' | 'co2' | 'temperature' | 'sensor'>('co2')
+const occupancy = ref(35)
+const temperature = ref(32)
+const co2 = ref(1800)
+const sensorMetric = ref('co2')
+const confirmation = ref(false)
+const lastKey = ref('')
+const lastAction = ref('')
+const currentRoom = computed(() => props.campus.buildings.find((building) => building.building_id === buildingId.value)?.rooms.find((room) => room.room_id === roomId.value))
+function changeBuilding() { roomId.value = `${buildingId.value}101` }
+function prepare() { confirmation.value = true }
+const validInput = computed(() => action.value === 'sensor' || (action.value === 'occupancy'
+  ? Number.isInteger(occupancy.value) && occupancy.value >= 0 && occupancy.value <= 40
+  : action.value === 'co2'
+    ? Number.isFinite(co2.value) && co2.value >= 350 && co2.value <= 5000
+    : Number.isFinite(temperature.value) && temperature.value >= 10 && temperature.value <= 45))
+async function confirm() {
+  if (!props.mqttConnected || !validInput.value) return
+  confirmation.value = false
+  const current = currentRoom.value?.metrics
+  if (action.value === 'sensor') {
+    lastKey.value = `${roomId.value}-sensor-${sensorMetric.value}`
+    lastAction.value = `Desconexión del sensor ${sensorMetric.value} en ${roomId.value}`
+    await props.onSetSensor(buildingId.value, roomId.value, sensorMetric.value, false)
+  } else {
+    lastKey.value = `${roomId.value}-environment`
+    lastAction.value = `${action.value} en ${roomId.value}`
+    await props.onSetEnvironment(buildingId.value, roomId.value,
+      action.value === 'occupancy' ? occupancy.value : current?.occupancy ?? 18,
+      action.value === 'temperature' ? temperature.value : current?.temperature ?? 23,
+      action.value === 'co2' ? co2.value : current?.co2 ?? 550)
   }
+}
+async function restore() {
+  lastKey.value = `${roomId.value}-environment`
+  lastAction.value = `Restauración ambiental en ${roomId.value}`
+  await props.onSetEnvironment(buildingId.value, roomId.value, 18, 23, 550)
+  if (action.value === 'sensor') await props.onSetSensor(buildingId.value, roomId.value, sensorMetric.value, true)
 }
 </script>
 
 <template>
-  <div class="building-stack">
-    <div class="two-col">
-      <div class="card">
-        <h2 class="section-title">Distribución proporcional de eventos</h2>
-        <div style="display: flex; gap: 24px; margin-bottom: 14px">
-          <div>
-            <div class="kpi-label">Buffer Control Plane</div>
-            <div style="font-size: 1.35rem; font-weight: 700; margin-top: 2px">
-              {{ metrics.total_events_stored }}
-            </div>
-          </div>
-          <div>
-            <div class="kpi-label">Sensores observados</div>
-            <div style="font-size: 1.35rem; font-weight: 700; margin-top: 2px">
-              {{ metrics.known_sensors }}
-            </div>
-          </div>
-        </div>
-
-        <div v-if="eventDistribution.length === 0" class="empty-state">
-          Aún no hay eventos acumulados.
-        </div>
-        <div v-else class="dist-list">
-          <div v-for="item in eventDistribution" :key="item.type" class="dist-row">
-            <span class="mono" style="font-size: 0.78rem">{{ item.type }}</span>
-            <div class="bar-track">
-              <div class="bar-fill" :style="{ width: `${item.pct}%` }"></div>
-            </div>
-            <strong style="text-align: right">{{ item.count }}</strong>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2 class="section-title">Predicción de consumo energético (Cloud / local-mock)</h2>
-        <div class="controls-row">
-          <select v-model="selectedBuilding" class="select">
-            <option value="A">Edificio A</option>
-            <option value="B">Edificio B</option>
-            <option value="C">Edificio C</option>
-          </select>
-
-          <input
-            v-model.number="occupancyInput"
-            type="number"
-            min="0"
-            max="200"
-            class="input"
-            placeholder="Ocupación"
-          />
-
-          <button type="button" class="btn" :disabled="loadingPred" @click="runPrediction">
-            {{ loadingPred ? 'Calculando...' : 'Predecir (+5 min)' }}
-          </button>
-        </div>
-
-        <div class="kv-list">
-          <div><span>Consumo actual Edificio {{ selectedBuilding }}:</span> <strong>{{ currentBuildingEnergy.toFixed(1) }} W</strong></div>
-          <div><span>Fuente:</span> <strong>{{ prediction?.source ?? 'local-mock' }}</strong></div>
-          <div><span>Consumo predicho:</span> <strong>{{ prediction ? `${prediction.predicted_energy_w} W` : '—' }}</strong></div>
-          <div><span>Modelo:</span> <strong class="mono">{{ prediction?.model_version ?? 'local-baseline-v0' }}</strong></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2 class="section-title">Matriz de Experimentos Planificados (E1–E8)</h2>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Experimento</th>
-              <th>Estado actual</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="exp in plannedExperiments" :key="exp.id">
-              <td><strong>{{ exp.id }}</strong></td>
-              <td>{{ exp.name }}</td>
-              <td>
-                <span class="pill" :class="exp.cls">{{ exp.status }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+  <div class="view-stack">
+    <div class="page-heading"><div><p class="eyebrow">INTERVENCIÓN CONTROLADA</p><h2>Experiment Lab</h2><p>Modifica Edge en vivo y observa el efecto en las demás vistas.</p></div><span class="pill" :class="mqttConnected ? 'ok' : 'warn'">{{ mqttConnected ? 'MQTT disponible' : 'MQTT desconectado' }}</span></div>
+    <section class="card experiment-runner"><div><p class="eyebrow">ESCENARIO DE AULA</p><h3 class="section-title">Preparar intervención</h3><div class="experiment-controls"><label>Edificio<select v-model="buildingId" class="select" @change="changeBuilding"><option v-for="id in ['A','B','C']" :key="id" :value="id">{{ id }}</option></select></label><label>Aula<select v-model="roomId" class="select"><option v-for="index in 4" :key="index" :value="`${buildingId}${100 + index}`">{{ buildingId }}{{ 100 + index }}</option></select></label><label>Acción<select v-model="action" class="select"><option value="occupancy">Aumentar ocupación</option><option value="co2">Anomalía de CO₂</option><option value="temperature">Aumentar temperatura</option><option value="sensor">Desconectar sensor</option></select></label><label v-if="action === 'occupancy'">Personas<input v-model.number="occupancy" class="input" type="number" min="0" max="40"></label><label v-if="action === 'co2'">CO₂ (ppm)<input v-model.number="co2" class="input" type="number" min="350" max="5000"></label><label v-if="action === 'temperature'">Temperatura (°C)<input v-model.number="temperature" class="input" type="number" min="10" max="45"></label><label v-if="action === 'sensor'">Sensor<select v-model="sensorMetric" class="select"><option v-for="metric in ['temperature','co2','occupancy','energy']" :key="metric" :value="metric">{{ metric }}</option></select></label></div><div class="controls-row"><button type="button" class="btn" :disabled="!mqttConnected || !validInput || Boolean(pendingControls[lastKey])" @click="prepare">Preparar intervención</button><button type="button" class="btn-secondary" :disabled="!mqttConnected" @click="restore">Restaurar ambiente normal</button></div><p v-if="lastAction" class="helper-text" role="status">{{ lastAction }} · {{ controlFeedback[lastKey] || 'Esperando resultado' }}</p></div><div v-if="confirmation" class="experiment-confirm" role="dialog" aria-label="Confirmar intervención"><strong>Confirmar intervención en {{ roomId }}</strong><p>Esta acción cambiará el estado del simulador Edge y podrá generar eventos y alertas en Fog.</p><div class="controls-row"><button type="button" class="btn" :disabled="!validInput || !mqttConnected" @click="confirm">Confirmar envío</button><button type="button" class="btn-secondary" @click="confirmation = false">Cancelar</button></div></div></section>
+    <div class="two-col experiment-layout"><section class="card"><h3 class="section-title">Experimentos planificados</h3><div class="experiment-list"><button v-for="item in experiments" :key="item.id" type="button" class="experiment-item" :class="{ selected: selected.id === item.id }" @click="selected = item"><span class="experiment-id">{{ item.id }}</span><span><strong>{{ item.name }}</strong><small>{{ item.kind }}</small></span><span class="pill warn">Pendiente</span></button></div></section>
+    <section class="card"><p class="eyebrow">{{ selected.id }} · {{ selected.kind }}</p><h3 class="section-title">{{ selected.name }}</h3><p class="helper-text">Para ejecutar y registrar este experimento se necesita: {{ selected.requirement }}.</p><div class="notice-panel"><strong>Estado real</strong><p>El Control Plane aún no ofrece `/api/experiments`. Se evita mostrar botones que aparenten ejecutar pruebas sin respaldo. Cada ejecución deberá registrar parámetros, semilla, inicio, fin, métricas y resultado.</p></div></section></div>
+    <section class="card"><h3 class="section-title">Estimación teórica de mensajes</h3><div class="summary-row experiment-summary"><div class="kpi-card"><span class="kpi-label">Sensores observados</span><strong class="kpi-value">{{ metrics.known_sensors }}</strong></div><div class="kpi-card"><span class="kpi-label">Lecturas / hora a 2 s</span><strong class="kpi-value">{{ theoreticalRaw.toLocaleString() }}</strong></div><div class="kpi-card"><span class="kpi-label">Valores en ventanas de 30 s</span><strong class="kpi-value">{{ theoreticalAggregates.toLocaleString() }}</strong></div><div class="kpi-card"><span class="kpi-label">Aulas observadas</span><strong class="kpi-value">{{ campus.room_count }}</strong></div></div><p class="helper-text">Cálculo ideal a partir de sensores conocidos. Los agregados reales se envían por edificio y ventana; estos valores no son tráfico medido ni ahorro AWS.</p></section>
   </div>
 </template>

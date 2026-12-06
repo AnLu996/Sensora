@@ -7,6 +7,7 @@ import time
 from typing import Callable
 
 import paho.mqtt.client as mqtt
+from shared.schemas.mqtt_topics import MqttTopics
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,8 @@ class MqttPublisher:
             logger.info("Connected to MQTT broker (%s)", broker)
             # Subscribe to actuator commands and fog commands
             client.subscribe("campus/building/+/room/+/actuator/+", qos=1)
+            client.subscribe("campus/building/+/room/+/control", qos=1)
+            client.subscribe(MqttTopics.EDGE_SYSTEM_CONTROL, qos=1)
             client.subscribe("campus/fog/+/command", qos=1)
         else:
             logger.error("MQTT connect failed: %s", reason_code)
