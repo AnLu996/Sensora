@@ -26,6 +26,8 @@
 
 ## Arquitectura
 
+> **Modo actual (Fog en local):** la capa **Fog** (`fog-a`, `fog-b`, `fog-c`) y el broker **Mosquitto** corren **en contenedores locales** (`docker-compose.yml`, compatible con Docker Desktop y OrbStack). La integración con **Cloud** (envío real desde Fog hacia AWS API Gateway y/o despliegue opcional de Fog en EKS/ECR) está contemplada en la arquitectura, pero es **opcional y aún no está realizada ni probada**.
+
 ```mermaid
 flowchart TD
     subgraph EDGE["🏢 Edge — Edificios del campus"]
@@ -248,11 +250,23 @@ aws sts get-caller-identity
 # Debe mostrar Account: 058264265206
 ```
 
-### 4. Correr el simulador Edge
+### 4. Correr el stack local (Mosquitto + Fog + Edge)
+
+Funciona con **Docker Desktop** o **OrbStack** (en modo local, sin enviar aún a AWS):
 
 ```bash
-docker compose -f docker-compose.mqtt.yml up -d
+# Levantar Mosquitto + fog-a, fog-b, fog-c en contenedores locales
+docker compose up -d --build
+
+# Ver métricas locales de cada nodo Fog
+curl http://localhost:8001/metrics   # fog-a (8002=fog-b, 8003=fog-c)
+
+# Correr el simulador Edge (envía lecturas y ejecuta comandos de vuelta de Fog)
 python -m edge.simulator --buildings 3 --rooms 4 --verbose
+
+# Solo Mosquitto (si corres fog.main directo con Python)
+docker compose -f docker-compose.mqtt.yml up -d
+python -m fog.main --fog-id fog-a --building A --no-cloud --verbose
 
 # Sin MQTT (solo stdout)
 python -m edge.simulator --buildings 1 --rooms 2 --no-mqtt --verbose
@@ -261,7 +275,7 @@ python -m edge.simulator --buildings 1 --rooms 2 --no-mqtt --verbose
 ### 5. Tests
 
 ```bash
-pytest edge/tests/ -v --tb=short
+python -m pytest edge/tests/ fog/tests/ -v --tb=short
 ```
 
 ---
@@ -357,18 +371,24 @@ terraform output
 - [x] Terraform: EKS cluster K8s 1.31 + node group t3.medium + add-ons vpc-cni/coredns/kube-proxy
 - [x] Lambda en VPC — sg-lambda + private subnets + VPC endpoints
 
-### 🌫️ Fog Layer — pendiente
+### 🌫️ Fog Layer — local completado (integración Cloud opcional pendiente)
 
-- [ ] `fog/mqtt_subscriber.py` — suscripción + validación Pydantic + dedup
-- [ ] `fog/rules_engine.py` — histéresis (CO₂, Temp, Ocupación, timeout sensor)
-- [ ] `fog/aggregator.py` — ventana 30s, promedio/max
-- [ ] `fog/outbox.py` — SQLite outbox con retry y backoff exponencial
-- [ ] `fog/forwarder.py` — POST a API Gateway con SigV4
-- [ ] `fog/heartbeat.py` — publica fog_heartbeat cada 2s
-- [ ] `fog/Dockerfile` — python:3.11-slim, non-root
-- [ ] Push imagen a ECR `campuspulse/fog`
+> **Estado:** Fog corre en local mediante `docker-compose.yml` (Docker / OrbStack) guardando eventos en su outbox SQLite. La conexión e integración real hacia Cloud (API Gateway / ECR / EKS) es **opcional y aún no se ha realizado**.
 
-### ☸️ Kubernetes — pendiente
+- [x] `fog/mqtt_subscriber.py` — suscripción + validación Pydantic + dedup
+- [x] `fog/rules_engine.py` — histéresis (CO₂, Temp, Ocupación, timeout sensor)
+- [x] `fog/aggregator.py` — ventana 30s, promedio/max
+- [x] `fog/outbox.py` — SQLite outbox con retry y backoff exponencial
+- [x] `fog/forwarder.py` — POST a API Gateway con SigV4 (listo en código; sin probar contra AWS real)
+- [x] `fog/heartbeat.py` — publica fog_heartbeat cada 2s
+- [x] `fog/main.py` — entrypoint FastAPI (`/health`, `/metrics`) + modo `--no-cloud`
+- [x] `fog/Dockerfile` — `python:3.11-slim`, non-root (`foguser`)
+- [x] `docker-compose.yml` — stack local Mosquitto + `fog-a`, `fog-b`, `fog-c`
+- [x] `fog/tests/` — 13 pytest tests + circuito de vuelta Edge (`ActuatorCommand` → `ActuatorAck`)
+- [ ] *(Opcional)* Probar envío real de `fog/forwarder.py` hacia AWS API Gateway (integración Cloud no realizada)
+- [ ] *(Opcional)* Push imagen a ECR `campuspulse/fog`
+
+### ☸️ Kubernetes — pendiente (opcional si Fog corre en local)
 
 - [ ] `k8s/namespace.yaml`
 - [ ] `k8s/deployment-fog-{a,b,c}.yaml` + liveness/readiness probes
