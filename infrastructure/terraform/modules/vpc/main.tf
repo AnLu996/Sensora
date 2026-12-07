@@ -32,8 +32,8 @@ resource "aws_subnet" "public" {
   tags = {
     Name = "${var.project}-${var.environment}-public-${var.availability_zones[count.index]}"
     # Required by EKS AWS Load Balancer Controller for internet-facing ALBs
-    "kubernetes.io/cluster/${var.project}"  = "shared"
-    "kubernetes.io/role/elb"                = "1"
+    "kubernetes.io/cluster/${var.project}" = "shared"
+    "kubernetes.io/role/elb"               = "1"
   }
 }
 
@@ -48,8 +48,8 @@ resource "aws_subnet" "private" {
   tags = {
     Name = "${var.project}-${var.environment}-private-${var.availability_zones[count.index]}"
     # Required by EKS AWS Load Balancer Controller for internal ALBs
-    "kubernetes.io/cluster/${var.project}"       = "shared"
-    "kubernetes.io/role/internal-elb"            = "1"
+    "kubernetes.io/cluster/${var.project}" = "shared"
+    "kubernetes.io/role/internal-elb"      = "1"
   }
 }
 

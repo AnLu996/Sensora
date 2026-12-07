@@ -2,8 +2,8 @@ locals {
   functions_path = "${path.module}/${var.cloud_functions_path}"
 
   # VPC outputs only available when create_vpc = true
-  private_subnet_ids  = var.create_vpc ? module.vpc[0].private_subnet_ids : []
-  lambda_sg_ids       = var.create_vpc ? [module.security_groups[0].lambda_sg_id] : []
+  private_subnet_ids = var.create_vpc ? module.vpc[0].private_subnet_ids : []
+  lambda_sg_ids      = var.create_vpc ? [module.security_groups[0].lambda_sg_id] : []
 }
 
 # ── VPC ───────────────────────────────────────────────────────────────────────
@@ -85,8 +85,8 @@ module "eks" {
 module "iam" {
   source = "./modules/iam"
 
-  project     = var.project
-  environment = var.environment
+  project      = var.project
+  environment  = var.environment
   lab_role_arn = var.lab_role_arn
 
   dynamodb_table_arn = module.dynamodb.table_arn
@@ -120,13 +120,13 @@ module "sqs" {
 module "lambda_ingest" {
   source = "./modules/lambda"
 
-  function_name = "ingest"
-  project       = var.project
-  environment   = var.environment
-  source_dir    = "${local.functions_path}/ingest_handler"
-  role_arn      = module.iam.role_arn
-  timeout       = var.lambda_timeout
-  memory_size   = var.lambda_memory
+  function_name      = "ingest"
+  project            = var.project
+  environment        = var.environment
+  source_dir         = "${local.functions_path}/ingest_handler"
+  role_arn           = module.iam.role_arn
+  timeout            = var.lambda_timeout
+  memory_size        = var.lambda_memory
   log_retention_days = var.lambda_log_retention_days
 
   enable_vpc             = var.create_vpc
@@ -145,13 +145,13 @@ module "lambda_ingest" {
 module "lambda_process" {
   source = "./modules/lambda"
 
-  function_name   = "process"
-  project         = var.project
-  environment     = var.environment
-  source_dir      = "${local.functions_path}/process_handler"
-  role_arn        = module.iam.role_arn
-  timeout         = var.lambda_timeout
-  memory_size     = var.lambda_memory
+  function_name      = "process"
+  project            = var.project
+  environment        = var.environment
+  source_dir         = "${local.functions_path}/process_handler"
+  role_arn           = module.iam.role_arn
+  timeout            = var.lambda_timeout
+  memory_size        = var.lambda_memory
   log_retention_days = var.lambda_log_retention_days
   enable_sqs_trigger = true
   sqs_trigger_arn    = module.sqs.queue_arn
@@ -173,13 +173,13 @@ module "lambda_process" {
 module "lambda_query" {
   source = "./modules/lambda"
 
-  function_name = "query"
-  project       = var.project
-  environment   = var.environment
-  source_dir    = "${local.functions_path}/query_handler"
-  role_arn      = module.iam.role_arn
-  timeout       = var.lambda_timeout
-  memory_size   = var.lambda_memory
+  function_name      = "query"
+  project            = var.project
+  environment        = var.environment
+  source_dir         = "${local.functions_path}/query_handler"
+  role_arn           = module.iam.role_arn
+  timeout            = var.lambda_timeout
+  memory_size        = var.lambda_memory
   log_retention_days = var.lambda_log_retention_days
 
   enable_vpc             = var.create_vpc
@@ -198,13 +198,13 @@ module "lambda_query" {
 module "lambda_cloud_rules" {
   source = "./modules/lambda"
 
-  function_name = "cloud-rules"
-  project       = var.project
-  environment   = var.environment
-  source_dir    = "${local.functions_path}/cloud_rules_handler"
-  role_arn      = module.iam.role_arn
-  timeout       = var.lambda_timeout
-  memory_size   = var.lambda_memory
+  function_name      = "cloud-rules"
+  project            = var.project
+  environment        = var.environment
+  source_dir         = "${local.functions_path}/cloud_rules_handler"
+  role_arn           = module.iam.role_arn
+  timeout            = var.lambda_timeout
+  memory_size        = var.lambda_memory
   log_retention_days = var.lambda_log_retention_days
 
   enable_vpc             = var.create_vpc
@@ -223,13 +223,13 @@ module "lambda_cloud_rules" {
 module "lambda_predict" {
   source = "./modules/lambda"
 
-  function_name = "predict"
-  project       = var.project
-  environment   = var.environment
-  source_dir    = "${local.functions_path}/predict_handler"
-  role_arn      = module.iam.role_arn
-  timeout       = var.lambda_timeout
-  memory_size   = var.lambda_memory
+  function_name      = "predict"
+  project            = var.project
+  environment        = var.environment
+  source_dir         = "${local.functions_path}/predict_handler"
+  role_arn           = module.iam.role_arn
+  timeout            = var.lambda_timeout
+  memory_size        = var.lambda_memory
   log_retention_days = var.lambda_log_retention_days
 
   enable_vpc             = var.create_vpc
@@ -251,16 +251,16 @@ module "api_gateway" {
   environment = var.environment
   aws_region  = var.aws_region
 
-  ingest_invoke_arn  = module.lambda_ingest.invoke_arn
+  ingest_invoke_arn    = module.lambda_ingest.invoke_arn
   ingest_function_name = module.lambda_ingest.function_name
 
-  query_invoke_arn  = module.lambda_query.invoke_arn
+  query_invoke_arn    = module.lambda_query.invoke_arn
   query_function_name = module.lambda_query.function_name
 
-  cloud_rules_invoke_arn  = module.lambda_cloud_rules.invoke_arn
+  cloud_rules_invoke_arn    = module.lambda_cloud_rules.invoke_arn
   cloud_rules_function_name = module.lambda_cloud_rules.function_name
 
-  predict_invoke_arn  = module.lambda_predict.invoke_arn
+  predict_invoke_arn    = module.lambda_predict.invoke_arn
   predict_function_name = module.lambda_predict.function_name
 }
 
