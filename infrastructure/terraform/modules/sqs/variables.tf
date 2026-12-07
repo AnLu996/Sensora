@@ -19,7 +19,7 @@ variable "visibility_timeout" {
 
 variable "message_retention_seconds" {
   type    = number
-  default = 86400  # 1 day
+  default = 86400 # 1 day
 }
 
 variable "project" {

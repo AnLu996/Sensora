@@ -14,13 +14,13 @@ availability_zones   = ["us-east-1a", "us-east-1b"]
 enable_nat_gateway   = true
 
 # ── DynamoDB ──────────────────────────────────────────────────────────────────
-dynamodb_table_name   = "campuspulse-events"
-dynamodb_ttl_days     = 7
+dynamodb_table_name = "campuspulse-events"
+dynamodb_ttl_days   = 7
 
 # ── SQS ───────────────────────────────────────────────────────────────────────
-sqs_queue_name        = "campuspulse-events"
-sqs_dlq_name          = "campuspulse-events-dlq"
-sqs_max_receive_count = 3
+sqs_queue_name         = "campuspulse-events"
+sqs_dlq_name           = "campuspulse-events-dlq"
+sqs_max_receive_count  = 3
 sqs_visibility_timeout = 120
 
 # ── Lambda ────────────────────────────────────────────────────────────────────

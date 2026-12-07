@@ -1,6 +1,6 @@
 resource "aws_dynamodb_table" "events" {
   name         = var.table_name
-  billing_mode = "PAY_PER_REQUEST"  # on-demand — no provisioned capacity cost
+  billing_mode = "PAY_PER_REQUEST" # on-demand — no provisioned capacity cost
   hash_key     = "event_id"
 
   attribute {

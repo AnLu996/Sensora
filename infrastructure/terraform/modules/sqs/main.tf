@@ -1,7 +1,7 @@
 # ── Dead-letter queue (DLQ) ───────────────────────────────────────────────────
 resource "aws_sqs_queue" "dlq" {
   name                      = var.dlq_name
-  message_retention_seconds = 1209600  # 14 days — keep failed messages for analysis
+  message_retention_seconds = 1209600 # 14 days — keep failed messages for analysis
 
   tags = {
     Name = var.dlq_name
