@@ -116,7 +116,7 @@ module "sqs" {
   environment        = var.environment
 }
 
-# ── SNS (alertas) y S3 (archivo histórico) ───────────────────────────────────
+# ── SNS (alertas) ───────────────────────────────────
 module "notifications" {
   source = "./modules/notifications"
 
@@ -128,17 +128,6 @@ module "notifications" {
   vpc_id              = var.create_vpc ? module.vpc[0].vpc_id : ""
   private_subnet_ids  = local.private_subnet_ids
   endpoints_sg_id     = var.create_vpc ? module.vpc_endpoints[0].endpoints_sg_id : ""
-}
-
-module "archive" {
-  source = "./modules/archive"
-
-  project                = var.project
-  environment            = var.environment
-  aws_region             = var.aws_region
-  create_vpc_endpoint    = var.create_vpc
-  vpc_id                 = var.create_vpc ? module.vpc[0].vpc_id : ""
-  private_route_table_id = var.create_vpc ? module.vpc[0].private_route_table_id : ""
 }
 
 # ── Lambda: ingest_handler ────────────────────────────────────────────────────
@@ -190,7 +179,6 @@ module "lambda_process" {
     DYNAMODB_TABLE  = module.dynamodb.table_name
     AWS_REGION_NAME = var.aws_region
     SNS_TOPIC_ARN   = module.notifications.topic_arn
-    ARCHIVE_BUCKET  = module.archive.bucket_name
   }
 
   depends_on = [module.vpc_endpoints]

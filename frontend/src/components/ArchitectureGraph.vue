@@ -56,7 +56,7 @@ const cloudStatus = (id: string) => {
   if (props.health?.cloud_verified && ['api', 'lambda-query', 'dynamodb'].includes(id)) return 'Respondiendo'
   const sending = props.architecture.nodes.some((node) => Number(node.remote_metrics?.cloud_requests ?? 0) > 0 && node.remote_metrics?.cloud_link_up !== false && Number(node.remote_metrics?.outbox_pending ?? 0) === 0)
   if (sending && ['ingest', 'sqs'].includes(id)) return 'Aceptando eventos'
-  return 'Desplegado'
+  return id === 's3' ? 'No desplegado' : 'Desplegado'
 }
 const nodeStatus = (service: Service) => {
   if (service.id === 'mqtt') return props.health?.mqtt_connected ? 'Conectado' : 'Desconectado'

@@ -101,11 +101,7 @@ output "cloudwatch_alarm_names" {
   value       = module.cloudwatch_alarms.alarm_names
 }
 
-# ── Alertas y archivo ─────────────────────────────────────────────────────────
+# ── Alertas ─────────────────────────────────────────────────────────
 output "sns_alerts_topic_arn" {
   value = module.notifications.topic_arn
-}
-
-output "archive_bucket" {
-  value = module.archive.bucket_name
 }
