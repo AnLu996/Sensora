@@ -1,0 +1,301 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-noshorthands]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs,tabularx,graphicx,float,enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{CampusPulse}\\[4pt]
+\large Diseño y evaluación experimental de una arquitectura distribuida Edge--Fog--Serverless
+para el monitoreo resiliente de infraestructura universitaria}
+\author{Equipo CampusPulse (5 integrantes)\\
+\small Cloud Computing --- EPCC, Universidad Nacional de San Agustín de Arequipa}
+\date{7 de diciembre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+CampusPulse monitorea y controla un campus virtual de 3 edificios, 12 aulas y 48 sensores.
+El sistema combina un simulador Edge, tres nodos Fog en contenedores y un backend serverless en AWS.
+En las pruebas, decidir en el Fog redujo la mediana del tiempo de actuación de 226,3~ms a 44,0~ms
+y los bytes enviados a AWS en un 97,5\,\% frente a un modo \emph{Cloud-only}.
+\end{abstract}
+
+\section{Problema y objetivos}
+Enviar cada lectura a la nube para decidir añade latencia, genera tráfico y deja los actuadores
+sin control cuando falla el enlace. La pregunta experimental es:
+\emph{¿en qué medida Fog--Cloud mejora la latencia de actuación, el tráfico hacia AWS y la
+continuidad operativa respecto a Cloud-only?}
+
+Los objetivos son:
+\begin{itemize}
+  \item simular sensores y actuadores de un campus y comunicarlos por MQTT;
+  \item decidir localmente en nodos Fog, con tolerancia a la caída de un nodo y de la nube;
+  \item procesar y almacenar los eventos con servicios serverless;
+  \item comparar los modos Fog--Cloud y Cloud-only con mediciones;
+  \item predecir la potencia de cada edificio a 5 minutos.
+\end{itemize}
+
+\section{Marco teórico}
+\textbf{Edge computing} sitúa la captura y la actuación junto a la fuente de los datos.
+\textbf{Fog computing} añade una capa intermedia en la red local que filtra, agrega y decide
+antes de enviar a la nube. En el modelo \textbf{serverless}, el proveedor administra los
+servidores y escala las funciones según la demanda. \textbf{MQTT} es un protocolo ligero de
+publicación y suscripción; con QoS~1 garantiza al menos una entrega, por lo que el receptor
+debe tolerar duplicados.
+
+\section{Arquitectura}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  n/.style={draw,rounded corners=2pt,minimum width=3.1cm,minimum height=0.8cm,align=center,font=\small},
+  f/.style={-{Stealth},thick}, node distance=5mm]
+\node[n] (edge) {Simulador Edge\\48 sensores};
+\node[n,below=8mm of edge] (mqtt) {Mosquitto (MQTT)};
+\node[n,below=8mm of mqtt] (fog) {Fog A, B, C\\reglas y outbox};
+\node[n,below=8mm of fog] (cp) {Control Plane\\FastAPI};
+\node[n,below=8mm of cp] (ui) {Dashboard Vue};
+\node[n,right=2.8cm of edge] (api) {API Gateway};
+\node[n,below=of api] (ing) {Lambda ingest};
+\node[n,below=of ing] (sqs) {SQS + DLQ};
+\node[n,below=of sqs] (proc) {Lambda process};
+\node[n,below=of proc] (db) {DynamoDB};
+\node[n,right=8mm of ing] (rules) {Lambda rules};
+\node[n,right=8mm of sqs] (pred) {Lambda predict};
+\node[n,right=8mm of db] (query) {Lambda query};
+\draw[f,<->] (edge) -- (mqtt);
+\draw[f,<->] (mqtt) -- (fog);
+\draw[f] (fog) -- (cp);
+\draw[f,<->] (cp) -- (ui);
+\draw[f] (fog.east) -- ++(1.2,0) |- (api.west);
+\draw[f] (api) -- (ing);
+\draw[f] (ing) -- (sqs);
+\draw[f] (sqs) -- (proc);
+\draw[f] (proc) -- (db);
+\draw[f] (api.east) -| (rules.north);
+\draw[f] (query) -- (db);
+\begin{scope}[on background layer]
+\node[draw,dashed,inner sep=3mm,fit=(api)(db)(rules)(query),label=above:AWS] {};
+\end{scope}
+\end{tikzpicture}
+\caption{Arquitectura general. Las Lambdas \emph{rules}, \emph{predict} y \emph{query} se invocan desde API Gateway.}
+\end{figure}
+
+\subsection{Funcionamiento del pipeline}
+\begin{enumerate}
+  \item El simulador publica cada 2~s las lecturas de temperatura, CO$_2$, ocupación y potencia.
+  \item El nodo Fog de cada edificio valida y deduplica las lecturas y aplica las reglas locales.
+  \item Si se cumple una regla, publica la orden; el Edge la ejecuta y responde con una confirmación.
+  \item El Fog guarda alertas, órdenes y agregados de 30~s en una cola persistente (\emph{outbox}, SQLite)
+        y los envía a \texttt{POST /v1/events} con reintentos.
+  \item \texttt{ingest} valida y encola en SQS; \texttt{process} guarda en DynamoDB de forma idempotente.
+        Tras 3 fallos, el mensaje pasa a la cola de errores (DLQ).
+  \item El Control Plane consulta la nube y actualiza el dashboard por REST y WebSocket.
+\end{enumerate}
+
+En modo \emph{Cloud-only} el Fog solo retransmite: envía cada lectura a AWS y la decisión
+vuelve de \texttt{POST /v1/decisions}. No hay reglas locales, agregación ni cola persistente.
+
+\section{Implementación}
+\subsection{Edge}
+Cada aula tiene 4 sensores y 3 actuadores (ventilación, climatización e iluminación) con una
+dinámica ambiental simplificada. Admite órdenes de actuador, cambios de ambiente, desconexión
+de sensores y pausa. Incluye además un simulador web para usar un teléfono como nodo Edge,
+que no formó parte de las mediciones.
+
+\subsection{Fog}
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+Regla & Activación & Acción \\
+\midrule
+CO$_2$ alto & $> 1000$ ppm en 2 lecturas & ventilación (se apaga con $<800$) \\
+Temperatura alta & $> 28$ \textdegree C & climatización (se apaga con $<25$) \\
+Aula vacía & ocupación 0 y $>100$ W en 2 lecturas & apagar iluminación \\
+Sensor sin datos & 10 s sin lecturas & alerta \\
+\bottomrule
+\end{tabular}
+\caption{Reglas locales.}
+\end{table}
+Los nodos emiten un latido cada 2~s. Tras 6~s sin respuesta, el coordinador asigna el edificio
+a otro nodo; cuando el primario vuelve, lo recupera. El envío a la nube se ejecuta por separado,
+de modo que una nube lenta o caída no detiene las reglas locales.
+
+\subsection{Control Plane y dashboard}
+FastAPI mantiene el estado en vivo, coordina el \emph{failover} y actúa como intermediario con AWS.
+El dashboard en Vue muestra el campus, la topología, los eventos, gráficos, experimentos y predicciones.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\textwidth]{img/campus.png}
+\caption{Vista general del campus.}
+\end{figure}
+
+\section{Servicios en AWS}
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Servicio & Uso \\
+\midrule
+API Gateway (HTTP) & 5 rutas bajo \texttt{/v1} \\
+Lambda & 5 funciones Python 3.12, 256 MB, 15 s, dentro de la VPC \\
+SQS & Cola principal y DLQ; visibilidad 120 s, 3 recepciones, cifrado administrado \\
+DynamoDB & Bajo demanda, 2 índices secundarios, expiración (TTL) de 7 días \\
+CloudWatch & Logs con retención de 3 días, panel \emph{CampusPulse} y alarmas de errores, latencia, DLQ y cola atascada \\
+VPC & Subredes públicas y privadas, NAT Gateway y endpoints privados \\
+IAM & Rol \texttt{LabRole} de AWS Academy \\
+\bottomrule
+\end{tabularx}
+\caption{Recursos usados en \texttt{us-east-1}.}
+\end{table}
+
+\textbf{Escalado y balanceo.} API Gateway y Lambda escalan de forma administrada y reparten las
+peticiones entre ejecuciones concurrentes; SQS absorbe los picos. No se usa un balanceador de carga propio.
+
+\textbf{Kubernetes.} La infraestructura incluye un clúster EKS y repositorios ECR, pero la solución
+\emph{no} ejecuta cargas en Kubernetes: los nodos Fog corren con Docker Compose en la red local,
+como corresponde a esa capa.
+
+\textbf{Almacenamiento.} La persistencia en la nube es DynamoDB. No se implementó el archivo
+histórico en S3.
+
+\textbf{Infraestructura como código y CI/CD.} Terraform describe los recursos. Un flujo de
+GitHub Actions ejecuta pruebas de Python y del frontend, valida Terraform y construye las imágenes.
+El despliegue es un flujo manual, porque las credenciales de AWS Academy son temporales.
+
+\section{Machine Learning}
+Se predice la potencia de cada edificio a 5 minutos con regresión Ridge ($\alpha = 1$, elegido por validación cruzada). El conjunto
+sintético tiene unas 12\,000 filas, con un patrón horario de ocupación. Las entradas son temperatura,
+CO$_2$, ocupación, potencia actual y dos retardos, hora (seno y coseno), fin de semana y proporción de
+actuadores encendidos. La división es temporal (80/20). Los coeficientes se exportan a JSON y la
+Lambda \texttt{predict} calcula la predicción sin librerías pesadas.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Modelo & MAE (W) & RMSE (W) & $R^2$ \\
+\midrule
+Ridge & 66,9 & 90,7 & 0,986 \\
+Persistencia & 74,0 & 102,9 & 0,982 \\
+\bottomrule
+\end{tabular}
+\caption{Evaluación sobre 2\,421 filas de prueba.}
+\end{table}
+El $R^2$ es alto porque el ciclo diario explica casi toda la variación; el baseline también lo
+alcanza. La mejora real es de 9,7\,\% en MAE. En producción, los dos retardos se aproximan con la
+potencia actual. Los resultados no son extrapolables a edificios reales.
+
+\section{Metodología y resultados}
+Las pruebas se ejecutaron el 7 de diciembre de 2026 desde una laptop contra la nube desplegada
+(\texttt{experiments/run.py}). La latencia se mide desde que se publica una lectura que dispara una
+regla hasta que llega la orden, en el mismo equipo.
+
+\subsection{E1: latencia de actuación (30 repeticiones por modo)}
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Modo & Media (ms) & Mediana (ms) & p95 (ms) & Máximo (ms) \\
+\midrule
+Fog--Cloud & 43,9 & 44,0 & 44,9 & 45,0 \\
+Cloud-only & 251,6 & 226,3 & 320,7 & 322,8 \\
+\bottomrule
+\end{tabular}
+\caption{Tiempo lectura--orden. No hubo respuestas perdidas.}
+\end{table}
+
+\subsection{E2: tráfico hacia AWS (mismo escenario, 120 s)}
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Modo & Peticiones & Bytes de carga útil \\
+\midrule
+Fog--Cloud & 77 & 30\,747 \\
+Cloud-only & 5\,040 & 1\,252\,104 \\
+\bottomrule
+\end{tabular}
+\caption{Reducción de 98,5\,\% en peticiones y 97,5\,\% en bytes. No incluye cabeceras.}
+\end{table}
+
+\subsection{E3: desconexión de la nube}
+Durante la desconexión el Fog siguió actuando (mediana 43,3~ms, p95 71,1~ms; 28 órdenes) y acumuló
+99 eventos. Al reconectar, la cola local quedó vacía en 26,2~s.
+
+\subsection{E4: caída de un nodo Fog (5 repeticiones sobre fog-a)}
+El respaldo asumió el edificio en 5,57~s de media (mínimo 4,63~s, máximo 5,83~s), por debajo de la
+meta de 15~s. El primario recuperó su edificio en unos 3~s.
+
+\subsection{E5: escalabilidad local (30 s por nivel, sin nube)}
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Sensores & Lecturas/s & Procesadas / enviadas & Mediana (ms) & p95 (ms) \\
+\midrule
+48 & 24 & 720 / 720 & 43,9 & 45,2 \\
+100 & 50 & 1\,500 / 1\,500 & 43,7 & 44,7 \\
+500 & 250 & 7\,500 / 7\,500 & 43,8 & 56,9 \\
+1\,000 & 500 & 15\,000 / 15\,000 & 41,8 & 45,0 \\
+\bottomrule
+\end{tabular}
+\caption{No se observó degradación hasta 1\,000 sensores.}
+\end{table}
+
+\subsection{E7 y E8: idempotencia y mensajes inválidos}
+El mismo \texttt{event\_id} enviado dos veces produjo un solo registro. Un mensaje incompleto fue
+rechazado con HTTP 400. (E6 corresponde a la evaluación de Machine Learning.)
+
+\section{Seguridad, costos y Well-Architected}
+\textbf{Seguridad.} No hay secretos en el repositorio ni credenciales en el navegador. Quedan dos
+riesgos abiertos: las rutas de API Gateway no exigen autenticación y el broker MQTT admite
+conexiones anónimas, aceptable solo en una red de laboratorio.
+
+\textbf{Costos.} Con precios de lista, EKS con dos instancias \texttt{t3.medium}, el NAT Gateway y los
+endpoints privados suman cerca de 0,31~USD por hora (estimación). La parte serverless cuesta muy poco
+con este volumen. Como EKS no se usa, se recomienda eliminarlo.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Pilar & Aplicación \\
+\midrule
+Excelencia operativa & Terraform, CI, logs, panel y alarmas \\
+Seguridad & Rol IAM del laboratorio y cifrado en SQS; falta autenticar la API \\
+Fiabilidad & Outbox, reintentos, DLQ, idempotencia y failover \\
+Eficiencia & Decisión en el Fog y funciones bajo demanda \\
+Costos & Agregación, DynamoDB bajo demanda y TTL; EKS pendiente de retirar \\
+Sostenibilidad & Menos tráfico y cómputo en la nube \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Limitaciones y trabajo futuro}
+\begin{itemize}
+  \item Sensores, ambiente y datos de entrenamiento son sintéticos.
+  \item El coordinador de \emph{failover} y el broker MQTT son puntos únicos de fallo.
+  \item El modo Cloud-only se activa desde el simulador, no desde el dashboard.
+  \item Faltan autenticación de la API, archivo en S3 y trazas distribuidas completas.
+  \item Las mediciones provienen de una sola máquina y una sola corrida.
+\end{itemize}
+
+\section{Conclusiones}
+La arquitectura Fog--Cloud respondió unas cinco veces más rápido que Cloud-only en mediana, envió
+97,5\,\% menos bytes a AWS y siguió actuando sin conexión. A cambio, exige operar y vigilar los
+nodos locales. Los servicios serverless resolvieron la ingesta y la persistencia sin administrar
+servidores.
+
+\end{document}
