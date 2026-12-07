@@ -18,6 +18,7 @@ export default defineConfig({
     },
   },
   server: {
+    host: true,
     proxy: {
       '/api': {
         target: 'http://localhost:8000',
@@ -25,6 +26,11 @@ export default defineConfig({
       },
       '/ws': {
         target: 'ws://localhost:8000',
+        ws: true,
+      },
+      '/mqtt': {
+        target: 'ws://localhost:9001',
+        changeOrigin: true,
         ws: true,
       },
     },

@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-const screens = ['campus', 'architecture', 'events', 'analytics', 'experiments', 'predictions'] as const
+const screens = ['campus', 'architecture', 'events', 'analytics', 'experiments', 'predictions', 'mobile-edge'] as const
 const routePlaceholder = { render: () => null }
 
 export const router = createRouter({

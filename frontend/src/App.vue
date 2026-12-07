@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { Map, Network, ListFilter, ChartNoAxesCombined, FlaskConical, TrendingUp, PanelLeftClose, PanelLeftOpen, Bell, Pause, Play } from '@lucide/vue'
+import { Map, Network, ListFilter, ChartNoAxesCombined, FlaskConical, TrendingUp, PanelLeftClose, PanelLeftOpen, Bell, Pause, Play, Smartphone } from '@lucide/vue'
 import CampusOverview from '@/components/CampusOverview.vue'
 import { useCampusLive } from '@/composables/useCampusLive'
 import { useConsoleStore } from '@/stores/console'
@@ -12,8 +12,9 @@ const EventExplorer = defineAsyncComponent(() => import('@/components/EventExplo
 const AnalyticsView = defineAsyncComponent(() => import('@/components/AnalyticsDashboard.vue'))
 const ExperimentLab = defineAsyncComponent(() => import('@/components/ExperimentLab.vue'))
 const PredictionsView = defineAsyncComponent(() => import('@/components/PredictionsView.vue'))
+const MobileEdgeView = defineAsyncComponent(() => import('@/components/MobileEdgeView.vue'))
 
-type TabId = 'campus' | 'architecture' | 'events' | 'analytics' | 'experiments' | 'predictions'
+type TabId = 'campus' | 'architecture' | 'events' | 'analytics' | 'experiments' | 'predictions' | 'mobile-edge'
 const route = useRoute()
 const router = useRouter()
 const activeTab = computed(() => (route.name ?? 'campus') as TabId)
@@ -39,7 +40,8 @@ const activeFog = computed(() => architecture.value.nodes.filter((node) => node.
 </script>
 
 <template>
-  <div class="shell" :class="{ 'sidebar-is-collapsed': sidebarCollapsed }">
+  <MobileEdgeView v-if="activeTab === 'mobile-edge'" />
+  <div v-else class="shell" :class="{ 'sidebar-is-collapsed': sidebarCollapsed }">
     <aside class="sidebar" aria-label="Navegación principal">
       <div class="sidebar-brand"><div class="brand-logo">CP</div><div class="brand-copy"><strong>CampusPulse</strong><small>OPERATIONS CONSOLE</small></div><button class="sidebar-collapse" type="button" :aria-label="sidebarCollapsed ? 'Expandir barra lateral' : 'Plegar barra lateral'" @click="consoleStore.toggleSidebar()"><PanelLeftOpen v-if="sidebarCollapsed" :size="18" /><PanelLeftClose v-else :size="18" /></button></div>
       <div class="sidebar-caption">OBSERVAR</div>
@@ -47,6 +49,9 @@ const activeFog = computed(() => architecture.value.nodes.filter((node) => node.
         <button v-for="tab in tabs" :key="tab.id" type="button" class="sidebar-link" :class="{ active: activeTab === tab.id }" :aria-current="activeTab === tab.id ? 'page' : undefined" :title="tab.label" @click="router.push({ name: tab.id })">
           <component :is="tab.icon" class="nav-icon" :size="18" aria-hidden="true" /><span>{{ tab.label }}</span>
           <span v-if="tab.id === 'events' && events.length" class="nav-count">{{ events.length }}</span>
+        </button>
+        <button type="button" class="sidebar-link" title="Edge Web Móvil (MQTT WS)" @click="router.push({ name: 'mobile-edge' })">
+          <Smartphone class="nav-icon" :size="18" aria-hidden="true" /><span>Edge Web Móvil</span>
         </button>
       </nav>
       <div class="sidebar-footer"><span class="status-light" :class="health?.mqtt_connected ? 'live' : ''"></span><div><strong>{{ health?.mqtt_connected ? 'Red local activa' : 'Red local sin conexión' }}</strong><small>Edge → MQTT → Fog</small></div></div>
