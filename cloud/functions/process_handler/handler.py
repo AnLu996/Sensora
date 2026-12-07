@@ -1,40 +1,214 @@
+"""Lambda `process_handler` — Consumidor de lotes SQS hacia DynamoDB.
+
+Procesa hasta 10 mensajes por invocación provenientes de la cola `campuspulse-events`,
+convierte números flotantes a `Decimal` (requisito estricto de DynamoDB), asigna
+atributos de índices GSI y TTL de 7 días, y persiste cada evento de manera idempotente
+usando `ConditionExpression: attribute_not_exists(event_id)`.
+
+Devuelve `batchItemFailures` (`ReportBatchItemFailures`) para reintentar únicamente
+los mensajes fallidos y derivarlos a la DLQ tras 3 intentos fallidos.
 """
-process_handler — SQS consumer
-Idempotently persists events to DynamoDB.
-Full implementation: cloud task (Task #6).
-"""
+from __future__ import annotations
+
 import json
+import logging
+import math
 import os
 import time
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any, Protocol
+
 import boto3
 from boto3.dynamodb.conditions import Attr
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
-dynamodb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION_NAME", "us-east-1"))
-TABLE = dynamodb.Table(os.environ["DYNAMODB_TABLE"])
-TTL_DAYS = 7
+logger = logging.getLogger(__name__)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+TTL_DAYS = int(os.environ.get("DYNAMODB_TTL_DAYS", "7"))
+SECONDS_PER_DAY = 86400
 
 
-def lambda_handler(event, context):
-    failures = []
+# ── Excepciones de dominio ────────────────────────────────────────────────────
+class RecordProcessingError(Exception):
+    """Error base para el procesamiento individual de un registro SQS."""
 
-    for record in event.get("Records", []):
-        item_id = record["messageId"]
+
+class MalformedRecordError(RecordProcessingError):
+    """El cuerpo del registro SQS no es JSON válido o carece de claves requeridas."""
+
+
+class DuplicateEventError(RecordProcessingError):
+    """El evento ya existe en DynamoDB (conflicto esperado por idempotencia)."""
+
+
+class PersistenceError(RecordProcessingError):
+    """Error transitorio o de permisos al escribir en DynamoDB."""
+
+
+# ── Utilidades de normalización para DynamoDB ─────────────────────────────────
+def convert_floats_to_decimal(obj: Any) -> Any:
+    """Convierte recursivamente `float` en `Decimal` compatible con Amazon DynamoDB.
+
+    Rechaza explícitamente valores `NaN` o `Infinity` para evitar escrituras corruptas.
+    """
+    if isinstance(obj, bool):
+        return obj
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise MalformedRecordError("Los valores numéricos no pueden ser NaN ni Infinity.")
+        return Decimal(str(obj))
+    if isinstance(obj, dict):
+        return {k: convert_floats_to_decimal(v) for k, v in obj.items() if v is not None}
+    if isinstance(obj, list):
+        return [convert_floats_to_decimal(item) for item in obj]
+    return obj
+
+
+def normalize_event_item(raw_body: str, ttl_days: int = TTL_DAYS, now_epoch: int | None = None) -> dict[str, Any]:
+    """Parsea el mensaje SQS y lo transforma en un ítem listo para DynamoDB y sus GSIs.
+
+    Asegura que existan `event_id` (PK), `timestamp` (SK de GSIs), `event_type` (PK de GSI),
+    `building_id` (PK de GSI) y `ttl` (expiración automática).
+    """
+    try:
+        parsed = json.loads(raw_body)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise MalformedRecordError(f"Cuerpo SQS no es JSON válido: {exc}") from exc
+
+    if not isinstance(parsed, dict):
+        raise MalformedRecordError("El registro SQS debe deserializar en un objeto JSON.")
+
+    event_id = parsed.get("event_id")
+    event_type = parsed.get("event_type")
+    if not isinstance(event_id, str) or not event_id.strip():
+        raise MalformedRecordError("Falta 'event_id' válido en el mensaje SQS.")
+    if not isinstance(event_type, str) or not event_type.strip():
+        raise MalformedRecordError("Falta 'event_type' válido en el mensaje SQS.")
+
+    current_ts = now_epoch if now_epoch is not None else int(time.time())
+    item = dict(parsed)
+    item["event_id"] = event_id.strip()
+    item["event_type"] = event_type.strip()
+    item.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
+    # Garantiza la clave de partición del GSI `building_id-timestamp-index`
+    if not item.get("building_id"):
+        item["building_id"] = str(item.get("affected_building_id") or "campus")
+    item["ttl"] = current_ts + (ttl_days * SECONDS_PER_DAY)
+    item["processed_at"] = datetime.now(timezone.utc).isoformat()
+
+    return convert_floats_to_decimal(item)
+
+
+# ── Capa de acceso a datos (DIP) ──────────────────────────────────────────────
+class EventRepository(Protocol):
+    """Interfaz abstracta para persistir eventos con semántica idempotente."""
+
+    def save_idempotent(self, item: dict[str, Any]) -> None:
+        """Inserta el ítem solo si `event_id` no existe; lanza `DuplicateEventError` si ya existe."""
+
+
+class DynamoEventRepository:
+    """Repositorio concreto sobre una tabla DynamoDB con `ConditionExpression`."""
+
+    def __init__(self, table: Any) -> None:
+        self._table = table
+
+    def save_idempotent(self, item: dict[str, Any]) -> None:
+        """Ejecuta `put_item` condicional para garantizar escritura idempotente."""
         try:
-            body = json.loads(record["body"])
-            body["ttl"] = int(time.time()) + TTL_DAYS * 86400
-
-            TABLE.put_item(
-                Item=body,
-                # Idempotency: skip if event_id already exists
+            self._table.put_item(
+                Item=item,
                 ConditionExpression=Attr("event_id").not_exists(),
             )
-        except ClientError as e:
-            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                pass  # duplicate — already persisted
-            else:
-                failures.append({"itemIdentifier": item_id})
-        except Exception:
-            failures.append({"itemIdentifier": item_id})
+        except ClientError as exc:
+            error_code = exc.response.get("Error", {}).get("Code", "")
+            if error_code == "ConditionalCheckFailedException":
+                raise DuplicateEventError(f"Evento duplicado ignorado: {item['event_id']}") from exc
+            raise PersistenceError(f"Error de DynamoDB ({error_code}): {exc}") from exc
+        except BotoCoreError as exc:
+            raise PersistenceError(f"Error de conexión con DynamoDB: {exc}") from exc
 
-    return {"batchItemFailures": failures}
+
+# ── Capa de lógica de negocio ─────────────────────────────────────────────────
+class ProcessBatchService:
+    """Procesa un lote de registros SQS aislando fallos individuales."""
+
+    def __init__(self, repository: EventRepository, ttl_days: int = TTL_DAYS) -> None:
+        self._repository = repository
+        self._ttl_days = ttl_days
+
+    def process_records(self, records: list[dict[str, Any]]) -> dict[str, list[dict[str, str]]]:
+        """Itera los registros del lote y retorna `batchItemFailures` solo para errores reales."""
+        failures: list[dict[str, str]] = []
+        persisted = 0
+        duplicates = 0
+
+        for record in records:
+            message_id = str(record.get("messageId", "unknown"))
+            try:
+                item = normalize_event_item(record.get("body", ""), ttl_days=self._ttl_days)
+                self._repository.save_idempotent(item)
+                persisted += 1
+            except DuplicateEventError as exc:
+                # Duplicado es un resultado exitoso bajo idempotencia: NO reintentar
+                duplicates += 1
+                logger.info(json.dumps({"action": "duplicate_skipped", "message_id": message_id, "detail": str(exc)}))
+            except RecordProcessingError as exc:
+                logger.error(json.dumps({
+                    "action": "record_failed",
+                    "message_id": message_id,
+                    "error_type": type(exc).__name__,
+                    "detail": str(exc),
+                }))
+                failures.append({"itemIdentifier": message_id})
+            except Exception as exc:
+                logger.exception("Error inesperado procesando mensaje %s: %s", message_id, exc)
+                failures.append({"itemIdentifier": message_id})
+
+        logger.info(json.dumps({
+            "action": "batch_processed",
+            "total": len(records),
+            "persisted": persisted,
+            "duplicates": duplicates,
+            "failed": len(failures),
+        }))
+        return {"batchItemFailures": failures}
+
+
+# ── Fábrica y controlador AWS Lambda ──────────────────────────────────────────
+_cached_service: ProcessBatchService | None = None
+
+
+def _get_service() -> ProcessBatchService:
+    """Inicializa y cachea el servicio de procesamiento conectado a DynamoDB."""
+    global _cached_service
+    if _cached_service is None:
+        region = os.environ.get("AWS_REGION_NAME", "us-east-1")
+        table_name = os.environ["DYNAMODB_TABLE"]
+        dynamodb = boto3.resource("dynamodb", region_name=region)
+        table = dynamodb.Table(table_name)
+        _cached_service = ProcessBatchService(DynamoEventRepository(table), ttl_days=TTL_DAYS)
+    return _cached_service
+
+
+def reset_service_cache() -> None:
+    """Reinicia el caché global del servicio para pruebas unitarias aisladas."""
+    global _cached_service
+    _cached_service = None
+
+
+def lambda_handler(
+    event: dict[str, Any],
+    context: Any,
+    service: ProcessBatchService | None = None,
+) -> dict[str, list[dict[str, str]]]:
+    """Controlador AWS Lambda disparado por SQS (`batch_size=10`).
+
+    Delega el procesamiento de `event['Records']` a `ProcessBatchService` y retorna
+    la estructura `{"batchItemFailures": [...]}` esperada por AWS Lambda + SQS.
+    """
+    active_service = service or _get_service()
+    records = event.get("Records") or []
+    return active_service.process_records(records)

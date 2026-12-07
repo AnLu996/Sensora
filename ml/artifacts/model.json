@@ -1,0 +1,57 @@
+{
+  "version": "1.0.0",
+  "algorithm": "Ridge",
+  "alpha": 1.0,
+  "horizon_minutes": 5,
+  "target": "target_energy_w",
+  "feature_names": [
+    "temperature",
+    "co2",
+    "occupancy",
+    "energy_w",
+    "energy_lag_1",
+    "energy_lag_2",
+    "hour_sin",
+    "hour_cos",
+    "is_weekend",
+    "ac_active_ratio",
+    "ventilation_active_ratio",
+    "lighting_active_ratio"
+  ],
+  "coefficients": {
+    "temperature": 49.7132061,
+    "co2": -0.0841811,
+    "occupancy": 3.26661823,
+    "energy_w": 0.1231002,
+    "energy_lag_1": 0.16485871,
+    "energy_lag_2": 0.17616914,
+    "hour_sin": 143.60596394,
+    "hour_cos": 125.42884393,
+    "is_weekend": 4.63469284,
+    "ac_active_ratio": 1388.28413173,
+    "ventilation_active_ratio": -255.86345792,
+    "lighting_active_ratio": 197.23130663
+  },
+  "intercept": -830.0506044,
+  "feature_defaults": {
+    "temperature": 21.777176,
+    "co2": 673.026569,
+    "occupancy": 43.743884,
+    "energy_w": 1172.417063,
+    "energy_lag_1": 1172.334171,
+    "energy_lag_2": 1172.252982,
+    "hour_sin": 0.009209,
+    "hour_cos": 0.013461,
+    "is_weekend": 0.26799,
+    "ac_active_ratio": 0.12662,
+    "ventilation_active_ratio": 0.137456,
+    "lighting_active_ratio": 0.733434
+  },
+  "training_metadata": {
+    "seed": 42,
+    "train_ratio": 0.8,
+    "train_rows": 9672,
+    "test_rows": 2421,
+    "trained_at": "2026-12-06T07:46:38.996340+00:00"
+  }
+}

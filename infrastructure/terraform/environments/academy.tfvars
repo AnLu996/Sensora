@@ -3,7 +3,7 @@ environment      = "academy"
 aws_region       = "us-east-1"
 aws_endpoint_url = ""
 
-lab_role_arn = "arn:aws:iam::058264265206:role/LabRole"
+lab_role_arn = "arn:aws:iam::266903886771:role/LabRole"
 
 # ── VPC ───────────────────────────────────────────────────────────────────────
 create_vpc           = true

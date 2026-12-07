@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import math
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -58,10 +60,16 @@ class CloudProxyClient:
             params: dict[str, Any] = {"limit": limit}
             if building_id:
                 params["building_id"] = building_id
+            if event_type:
+                params["event_type"] = event_type
+            if trace_id:
+                params["trace_id"] = trace_id
             url = f"{self.api_gateway_url}/v1/history"
             resp = await self._request("GET", url, params=params)
             if resp is not None and 200 <= resp.status_code < 300:
-                items = resp.json()
+                payload = resp.json()
+                # Soporta tanto respuesta envolvente {"items": [...]} como lista plana [...]
+                items = payload.get("items", []) if isinstance(payload, dict) else list(payload)
                 if event_type:
                     items = [i for i in items if i.get("event_type") == event_type]
                 if trace_id:
@@ -94,6 +102,31 @@ class CloudProxyClient:
         features: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         feat = dict(features or {})
+        snapshot = self.state_store.get_campus_snapshot()
+        building = next(
+            (b for b in snapshot["buildings"] if b["building_id"] == building_id),
+            None,
+        )
+        # Completa features desde telemetría viva del edificio si el cliente no las envió
+        if not feat:
+            now_utc = datetime.now(timezone.utc)
+            hour_float = now_utc.hour + now_utc.minute / 60.0
+            angle = 2.0 * math.pi * hour_float / 24.0
+            feat.setdefault("hour_sin", round(math.sin(angle), 6))
+            feat.setdefault("hour_cos", round(math.cos(angle), 6))
+            feat.setdefault("is_weekend", int(now_utc.weekday() >= 5))
+            if building is not None:
+                energy_now = float(building.get("total_energy_w", 0.0))
+                feat.setdefault("energy_w", energy_now)
+                feat.setdefault("energy_lag_1", energy_now)
+                feat.setdefault("energy_lag_2", energy_now)
+                if building.get("avg_temperature") is not None:
+                    feat.setdefault("temperature", float(building["avg_temperature"]))
+                if building.get("avg_co2") is not None:
+                    feat.setdefault("co2", float(building["avg_co2"]))
+                if building.get("total_occupancy") is not None:
+                    feat.setdefault("occupancy", float(building["total_occupancy"]))
+
         if self.cloud_enabled:
             url = f"{self.api_gateway_url}/v1/predictions"
             resp = await self._request(
@@ -107,11 +140,6 @@ class CloudProxyClient:
                 return payload
 
         # Local baseline estimate derived from current campus snapshot
-        snapshot = self.state_store.get_campus_snapshot()
-        building = next(
-            (b for b in snapshot["buildings"] if b["building_id"] == building_id),
-            None,
-        )
         if building is not None:
             baseline = float(building["total_energy_w"])
         else:
