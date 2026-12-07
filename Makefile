@@ -16,7 +16,7 @@ logs:
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 test:
-	pytest edge/tests/ fog/tests/ cloud/tests/ control-plane/tests/ \
+	python -m pytest edge/tests/ fog/tests/ ml/tests/ cloud/tests/ control-plane/tests/ \
 	       -v --tb=short --cov=. --cov-report=term-missing
 
 lint:
