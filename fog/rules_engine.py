@@ -62,6 +62,13 @@ class RulesEngine:
         self._rooms: dict[tuple[str, str], _RoomState] = {}
         self._sensors: dict[str, _SensorWatch] = {}
 
+    def forget_sensors(self, building_id: str | None = None) -> None:
+        """Deja de vigilar sensores que este nodo ya no atiende (evita falsas alertas)."""
+        self._sensors = {
+            key: watch for key, watch in self._sensors.items()
+            if building_id is not None and watch.building_id != building_id
+        }
+
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
 

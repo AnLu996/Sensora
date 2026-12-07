@@ -87,6 +87,10 @@ class ModeRequest(BaseModel):
     mode: Mode
 
 
+class ToggleRequest(BaseModel):
+    enabled: bool
+
+
 class PredictionRequest(BaseModel):
     building_id: str
     features: dict[str, Any] = {}
@@ -360,6 +364,24 @@ def create_app(service: ControlPlaneService | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
         await svc.handle_event(cmd)
         return {"published_mqtt": True, "command_id": cmd.event_id}
+
+    @app.post("/api/fog/{fog_id}/failure")
+    async def set_fog_failure(fog_id: Literal["fog-a", "fog-b", "fog-c"], req: ToggleRequest) -> dict[str, Any]:
+        payload = {"action": "simulate_failure", "enabled": req.enabled}
+        if not (svc.mqtt and svc.mqtt.publish_json(MqttTopics.fog_command(fog_id), payload, qos=1)):
+            raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
+        return {"published_mqtt": True}
+
+    @app.post("/api/system/cloud-link")
+    async def set_cloud_link(req: ToggleRequest) -> dict[str, Any]:
+        payload = {"action": "cloud_link", "enabled": req.enabled}
+        sent = [
+            bool(svc.mqtt and svc.mqtt.publish_json(MqttTopics.fog_command(fog_id), payload, qos=1))
+            for fog_id in ("fog-a", "fog-b", "fog-c")
+        ]
+        if not all(sent):
+            raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
+        return {"published_mqtt": True}
 
     @app.post("/api/rooms/mode")
     async def set_room_mode(req: RoomModeRequest) -> dict[str, Any]:

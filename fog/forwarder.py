@@ -36,6 +36,7 @@ class CloudForwarder:
     ) -> None:
         self.outbox = outbox
         self.api_gateway_url = api_gateway_url.rstrip("/")
+        self.link_up = True
         self.aws_region = aws_region
         self.timeout_seconds = timeout_seconds
         self.batch_size = batch_size
@@ -64,7 +65,7 @@ class CloudForwarder:
     async def flush_once(self, now: float | None = None) -> FlushResult:
         """Attempt to send due events from outbox. No-op when api_gateway_url is empty."""
         url = self.target_url
-        if not url:
+        if not url or not self.link_up:
             return FlushResult()
 
         records = await self.outbox.fetch_due(limit=self.batch_size, now=now)

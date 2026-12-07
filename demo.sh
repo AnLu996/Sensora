@@ -12,10 +12,11 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
-export API_GATEWAY_URL=https://01sbh03cg5.execute-api.us-east-1.amazonaws.com
+# Para usar otra cuenta: API_GATEWAY_URL=https://... ./demo.sh (y su clave en .env)
+export API_GATEWAY_URL=${API_GATEWAY_URL:-https://01sbh03cg5.execute-api.us-east-1.amazonaws.com}
 [ "${1:-}" = "local" ] && export API_GATEWAY_URL=
 
-# Arranque limpio: tras un failover el nodo original no recupera su edificio solo.
+# Arranque limpio.
 docker compose down
 docker compose up -d --build
 

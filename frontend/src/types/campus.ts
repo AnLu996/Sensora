@@ -99,6 +99,8 @@ export interface FogRemoteMetrics {
   outbox_pending?: number
   cloud_requests?: number
   cloud_bytes?: number
+  failure_simulated?: boolean
+  cloud_link_up?: boolean
 }
 
 export interface FogNodeState {

@@ -2,13 +2,15 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { VueFlow, useVueFlow, type Node, type Edge, type NodeMouseEvent } from '@vue-flow/core'
 import { Maximize2, ZoomIn, ZoomOut } from '@lucide/vue'
-import type { ArchitectureSnapshot, CampusEvent, HealthStatus } from '@/types/campus'
+import type { ArchitectureSnapshot, CampusEvent, CampusSnapshot, HealthStatus } from '@/types/campus'
+import { isReadingFresh } from '@/utils/telemetry'
 import '@vue-flow/core/dist/style.css'
 
 const props = defineProps<{
   architecture: ArchitectureSnapshot
   health: HealthStatus | null
   events: CampusEvent[]
+  campus: CampusSnapshot
 }>()
 const selectedId = ref('edge-a')
 const now = ref(Date.now())
@@ -48,11 +50,19 @@ const services: Service[] = [
 const recent = computed(() => props.events.filter((event) => now.value - Date.parse(event.timestamp) < 12000))
 const cloudConfigured = computed(() => props.health?.cloud_mode === 'cloud')
 const fogNode = (id: string) => props.architecture.nodes.find((node) => node.fog_id === id)
+// Solo se afirma lo observado: la consulta prueba API, Query y DynamoDB; el envío del Fog prueba la ingesta.
+const cloudStatus = (id: string) => {
+  if (!cloudConfigured.value) return 'Sin conexión'
+  if (props.health?.cloud_verified && ['api', 'lambda-query', 'dynamodb'].includes(id)) return 'Respondiendo'
+  const sending = props.architecture.nodes.some((node) => Number(node.remote_metrics?.cloud_requests ?? 0) > 0 && node.remote_metrics?.cloud_link_up !== false && Number(node.remote_metrics?.outbox_pending ?? 0) === 0)
+  if (sending && ['ingest', 'sqs'].includes(id)) return 'Aceptando eventos'
+  return 'Desplegado'
+}
 const nodeStatus = (service: Service) => {
   if (service.id === 'mqtt') return props.health?.mqtt_connected ? 'Conectado' : 'Desconectado'
   if (service.id.startsWith('fog-')) return fogNode(service.id)?.status ?? 'Sin heartbeat'
-  if (service.layer === 'edge') return recent.value.some((event) => event.event_type === 'sensor_reading' && (!service.building || event.building_id === service.building)) ? 'Transmitiendo' : 'Sin transmisión reciente'
-  if (service.layer === 'cloud') return cloudConfigured.value ? 'Configurado · sin verificación' : 'Sin conexión'
+  if (service.layer === 'edge') return props.campus.buildings.some((building) => (!service.building || building.building_id === service.building) && building.rooms.some((room) => isReadingFresh(room, now.value))) ? 'Transmitiendo' : 'Sin transmisión reciente'
+  if (service.layer === 'cloud') return cloudStatus(service.id)
   return props.health?.mqtt_connected ? 'Disponible' : 'Sin conexión'
 }
 const nodes = computed<Node[]>(() => services.map((service) => ({
@@ -60,7 +70,7 @@ const nodes = computed<Node[]>(() => services.map((service) => ({
   type: 'default',
   position: { x: service.x, y: service.y },
   data: { label: `${service.label}\n${nodeStatus(service)}` },
-  class: `arch-node arch-${service.layer} ${nodeStatus(service) === 'online' || nodeStatus(service) === 'Transmitiendo' || nodeStatus(service) === 'Conectado' ? 'online' : 'inactive'} ${buildingFilter.value && service.building && service.building !== buildingFilter.value ? 'dimmed' : ''}`,
+  class: `arch-node arch-${service.layer} ${nodeStatus(service) === 'online' || nodeStatus(service) === 'Transmitiendo' || ['Conectado', 'Respondiendo', 'Aceptando eventos'].includes(nodeStatus(service)) ? 'online' : 'inactive'} ${buildingFilter.value && service.building && service.building !== buildingFilter.value ? 'dimmed' : ''}`,
   draggable: false,
   connectable: false,
 })))

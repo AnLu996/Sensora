@@ -110,6 +110,14 @@ export function sendProcessingMode(mode: 'fog-cloud' | 'cloud-only'): Promise<{ 
   return requestJson('/api/system/mode', { method: 'POST', body: JSON.stringify({ mode }) })
 }
 
+export function sendFogFailure(fogId: string, enabled: boolean): Promise<unknown> {
+  return requestJson(`/api/fog/${fogId}/failure`, { method: 'POST', body: JSON.stringify({ enabled }) })
+}
+
+export function sendCloudLink(enabled: boolean): Promise<unknown> {
+  return requestJson('/api/system/cloud-link', { method: 'POST', body: JSON.stringify({ enabled }) })
+}
+
 export function sendRoomMode(building_id: string, room_id: string, manual: boolean): Promise<{ command_id: string }> {
   return requestJson('/api/rooms/mode', { method: 'POST', body: JSON.stringify({ building_id, room_id, manual }) })
 }

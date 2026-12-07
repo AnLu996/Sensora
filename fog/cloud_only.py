@@ -37,12 +37,16 @@ class CloudOnlyRelay:
         self.requests = 0
         self.bytes_sent = 0
         self.failures = 0
+        self.link_up = True
 
     @property
     def enabled(self) -> bool:
         return bool(self.url)
 
     def submit(self, reading: SensorReading) -> None:
+        if not self.link_up:  # sin Fog que decida ni buffer, la lectura se pierde
+            self.failures += 1
+            return
         task = asyncio.create_task(self.relay(reading))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

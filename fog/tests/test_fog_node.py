@@ -86,3 +86,25 @@ def test_fog_http_health_and_metrics(tmp_path):
         r_metrics = client.get("/metrics")
         assert r_metrics.status_code == 200
         assert r_metrics.json()["buildings"] == ["A"]
+
+
+@pytest.mark.asyncio
+async def test_simulated_failure_and_cloud_cut(tmp_path):
+    from fog.main import FogNode
+    from shared.schemas.events import SensorReading
+
+    node = FogNode(fog_id="fog-a", building_id="A", outbox_path=str(tmp_path / "o.db"),
+                   api_gateway_url="http://cloud.invalid", enable_mqtt=False)
+    await node.start()
+    hot = SensorReading(building_id="A", room_id="A101", sensor_id="A101-temperature",
+                        metric="temperature", value=31, unit="C", fog_id="fog-a")
+
+    node._handle_fog_command({"action": "simulate_failure", "enabled": True})
+    assert await node.process_reading(hot) == []
+
+    node._handle_fog_command({"action": "simulate_failure", "enabled": False})
+    node._handle_fog_command({"action": "cloud_link", "enabled": False})
+    assert await node.process_reading(hot)  # sigue decidiendo sin nube
+    assert (await node.forwarder.flush_once()).attempted == 0
+    assert await node.outbox.pending_count() > 0
+    await node.stop()

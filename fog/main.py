@@ -93,6 +93,7 @@ class FogNode:
         self.commands_emitted = 0
         self.aggregates_emitted = 0
         self.anomalies_emitted = 0
+        self.failed = False
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -116,11 +117,23 @@ class FogNode:
             self._loop.call_soon_threadsafe(self._queue.put_nowait, reading)
 
     def _handle_fog_command(self, payload: dict) -> None:
+        # Fallos simulados desde el dashboard para demostrar la resiliencia.
+        if payload.get("action") == "simulate_failure":
+            self.failed = bool(payload.get("enabled"))
+            self.rules.forget_sensors()
+            logger.warning("Fog %s failure simulation: %s", self.fog_id, self.failed)
+            return
+        if payload.get("action") == "cloud_link":
+            up = bool(payload.get("enabled"))
+            self.forwarder.link_up = self.cloud_only.link_up = up
+            logger.warning("Fog %s cloud link up: %s", self.fog_id, up)
+            return
         if payload.get("action") == "release_building":
             target = str(payload.get("building_id", "")).strip()
             self.heartbeat.release(target)
             if self.subscriber is not None:
                 self.subscriber.unsubscribe_building(target)
+            self.rules.forget_sensors(target)
             logger.info("Fog %s released building %s", self.fog_id, target)
             return
         if payload.get("action") == "assign_building":
@@ -144,6 +157,8 @@ class FogNode:
         now: float | None = None,
     ) -> list[BaseEvent]:
         """Process one reading through rules + aggregator and persist cloud events."""
+        if self.failed:
+            return []
         self.readings_processed += 1
         if reading.mode == Mode.CLOUD_ONLY and self.cloud_only.enabled:
             self.cloud_only.submit(reading)
@@ -171,6 +186,8 @@ class FogNode:
             reading = self._queue.get_nowait()
             await self.process_reading(reading, now=now)
             drained += 1
+        if self.failed:  # un nodo caído no decide, no agrega ni envía latidos
+            return {"drained": drained, "timeouts": 0, "aggregates": 0, "forwarded": 0, "failed": 0}
 
         timeouts = self.rules.check_timeouts(now=now)
         for anomaly in timeouts:
@@ -217,6 +234,8 @@ class FogNode:
     async def get_status(self) -> dict:
         return {
             "fog_id": self.fog_id,
+            "failure_simulated": self.failed,
+            "cloud_link_up": self.forwarder.link_up,
             "buildings": self.heartbeat.buildings,
             "epoch": self.heartbeat.epoch,
             "mqtt_connected": self.subscriber.is_connected if self.subscriber else False,
@@ -249,7 +268,8 @@ def create_app(node: FogNode) -> FastAPI:
         async def _forward() -> None:
             while not stop_event.is_set():
                 try:
-                    await node.forwarder.flush_once()
+                    if not node.failed:
+                        await node.forwarder.flush_once()
                 except Exception as exc:
                     logger.exception("Fog forwarder error: %s", exc)
                 await asyncio.sleep(0.25)
