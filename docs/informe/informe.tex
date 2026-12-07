@@ -18,6 +18,10 @@ para el monitoreo resiliente de infraestructura universitaria}
 \small Cloud Computing --- EPCC, Universidad Nacional de San Agustín de Arequipa}
 \date{7 de diciembre de 2026}
 
+% Cambiar a \desplegadotrue SOLO cuando SNS, S3 y la clave de la API estén aplicados y comprobados en AWS.
+\newif\ifdesplegado
+\desplegadofalse
+
 \begin{document}
 \maketitle
 
@@ -100,7 +104,7 @@ debe tolerar duplicados.
   \item El Control Plane consulta la nube y actualiza el dashboard por REST y WebSocket.
 \end{enumerate}
 
-En modo \emph{Cloud-only} el Fog solo retransmite: envía cada lectura a AWS y la decisión
+En modo \emph{Cloud-only}, seleccionable desde el dashboard, el Fog solo retransmite: envía cada lectura a AWS y la decisión
 vuelve de \texttt{POST /v1/decisions}. No hay reglas locales, agregación ni cola persistente.
 
 \section{Implementación}
@@ -152,6 +156,10 @@ Lambda & 5 funciones Python 3.12, 256 MB, 15 s, dentro de la VPC \\
 SQS & Cola principal y DLQ; visibilidad 120 s, 3 recepciones, cifrado administrado \\
 DynamoDB & Bajo demanda, 2 índices secundarios, expiración (TTL) de 7 días \\
 CloudWatch & Logs con retención de 3 días, panel \emph{CampusPulse} y alarmas de errores, latencia, DLQ y cola atascada \\
+\ifdesplegado
+SNS & Tema de alertas: anomalías del campus y alarmas de CloudWatch, con aviso por correo \\
+S3 & Archivo histórico privado y cifrado, en JSON Lines, con expiración de 30 días \\
+\fi
 VPC & Subredes públicas y privadas, NAT Gateway y endpoints privados \\
 IAM & Rol \texttt{LabRole} de AWS Academy \\
 \bottomrule
@@ -166,8 +174,14 @@ peticiones entre ejecuciones concurrentes; SQS absorbe los picos. No se usa un b
 \emph{no} ejecuta cargas en Kubernetes: los nodos Fog corren con Docker Compose en la red local,
 como corresponde a esa capa.
 
-\textbf{Almacenamiento.} La persistencia en la nube es DynamoDB. No se implementó el archivo
-histórico en S3.
+\ifdesplegado
+\textbf{Almacenamiento y avisos.} DynamoDB atiende las consultas y S3 conserva el archivo histórico.
+La Lambda \texttt{process} publica las anomalías en SNS, sin repetir la misma aula y regla durante
+10~minutos. Un fallo en SNS o S3 no hace reprocesar eventos ya guardados.
+\else
+\textbf{Almacenamiento.} La persistencia en la nube es DynamoDB. El archivo en S3 y los avisos por SNS
+están definidos en Terraform y probados con servicios simulados, pendientes de despliegue.
+\fi
 
 \textbf{Infraestructura como código y CI/CD.} Terraform describe los recursos. Un flujo de
 GitHub Actions ejecuta pruebas de Python y del frontend, valida Terraform y construye las imágenes.
@@ -257,10 +271,21 @@ Sensores & Lecturas/s & Procesadas / enviadas & Mediana (ms) & p95 (ms) \\
 El mismo \texttt{event\_id} enviado dos veces produjo un solo registro. Un mensaje incompleto fue
 rechazado con HTTP 400. (E6 corresponde a la evaluación de Machine Learning.)
 
+\subsection{Actualización de la interfaz y trazabilidad}
+En 30 lecturas, el tiempo entre publicar en MQTT y recibir el evento en el WebSocket del dashboard
+tuvo mediana de 50,4~ms y p95 de 57,9~ms, por debajo de la meta de 2~s (no incluye el dibujado del
+navegador). Además, se siguió un mismo \texttt{trace\_id}: la lectura, la alerta y la orden llegaron al
+dashboard, y la alerta y la orden quedaron guardadas en DynamoDB.
+
 \section{Seguridad, costos y Well-Architected}
-\textbf{Seguridad.} No hay secretos en el repositorio ni credenciales en el navegador. Quedan dos
-riesgos abiertos: las rutas de API Gateway no exigen autenticación y el broker MQTT admite
-conexiones anónimas, aceptable solo en una red de laboratorio.
+\textbf{Seguridad.} No hay secretos en el repositorio ni credenciales en el navegador.
+\ifdesplegado
+API Gateway exige una clave en la cabecera \texttt{x-api-key}, validada por una Lambda autorizadora;
+solo los servicios locales la conocen.
+\else
+La autenticación por clave de la API está definida en Terraform, pendiente de despliegue.
+\fi
+El broker MQTT admite conexiones anónimas, aceptable solo en una red de laboratorio.
 
 \textbf{Costos.} Con precios de lista, EKS con dos instancias \texttt{t3.medium}, el NAT Gateway y los
 endpoints privados suman cerca de 0,31~USD por hora (estimación). La parte serverless cuesta muy poco
@@ -274,7 +299,7 @@ con este volumen. Como EKS no se usa, se recomienda eliminarlo.
 Pilar & Aplicación \\
 \midrule
 Excelencia operativa & Terraform, CI, logs, panel y alarmas \\
-Seguridad & Rol IAM del laboratorio y cifrado en SQS; falta autenticar la API \\
+Seguridad & Rol IAM del laboratorio y cifrado en SQS\ifdesplegado, clave de API y bucket privado\fi \\
 Fiabilidad & Outbox, reintentos, DLQ, idempotencia y failover \\
 Eficiencia & Decisión en el Fog y funciones bajo demanda \\
 Costos & Agregación, DynamoDB bajo demanda y TTL; EKS pendiente de retirar \\
@@ -287,8 +312,7 @@ Sostenibilidad & Menos tráfico y cómputo en la nube \\
 \begin{itemize}
   \item Sensores, ambiente y datos de entrenamiento son sintéticos.
   \item El coordinador de \emph{failover} y el broker MQTT son puntos únicos de fallo.
-  \item El modo Cloud-only se activa desde el simulador, no desde el dashboard.
-  \item Faltan autenticación de la API, archivo en S3 y trazas distribuidas completas.
+  \item El broker MQTT no usa autenticación ni TLS.
   \item Las mediciones provienen de una sola máquina y una sola corrida.
 \end{itemize}
 

@@ -22,6 +22,7 @@ def test_control_plane_rest_and_websocket_live_broadcast():
             "mqtt_connected": False,
             "cloud_mode": "local-mock",
             "ws_clients": 0,
+            "processing_mode": "fog-cloud",
             "simulation_paused": None,
         }
 

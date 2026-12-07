@@ -1,0 +1,20 @@
+{
+  "run_at": "2026-12-07T10:42:46.728414+00:00",
+  "mqtt_to_websocket": {
+    "n": 30,
+    "mean_ms": 51.7,
+    "median_ms": 50.4,
+    "p95_ms": 57.9,
+    "max_ms": 72.8
+  },
+  "trace_id": "c17fe349-45e0-44da-8bb1-05173df105e5",
+  "seen_in_dashboard": [
+    "actuator_command",
+    "anomaly_detected",
+    "sensor_reading"
+  ],
+  "stored_in_dynamodb": [
+    "actuator_command",
+    "anomaly_detected"
+  ]
+}

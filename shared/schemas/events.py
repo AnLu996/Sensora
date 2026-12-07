@@ -155,12 +155,14 @@ class RoomControlAck(BaseEvent):
 class SystemControlCommand(BaseEvent):
     event_type: Literal[EventType.SYSTEM_CONTROL_COMMAND] = EventType.SYSTEM_CONTROL_COMMAND
     paused: bool
+    mode: Optional[Mode] = None  # None: conservar el modo actual
 
 
 class SystemControlAck(BaseEvent):
     event_type: Literal[EventType.SYSTEM_CONTROL_ACK] = EventType.SYSTEM_CONTROL_ACK
     command_id: str
     paused: bool
+    mode: Optional[Mode] = None
     success: bool
 
 

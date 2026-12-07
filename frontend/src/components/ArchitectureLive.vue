@@ -19,7 +19,7 @@ function statusClass(status: string): string {
   <div>
     <div class="page-heading"><div><p class="eyebrow">TOPOLOGÍA OBSERVADA</p><h2>Architecture Live</h2><p>Flujo de telemetría y estado disponible por capa.</p></div></div>
     <ArchitectureGraph :architecture="architecture" :health="health" :events="events" />
-    <div class="card"><h3 class="section-title">Modo de procesamiento</h3><p class="helper-text">Fog-Cloud es el flujo local disponible. Cambiar a Cloud-only requiere `/api/system/mode` y el circuito de decisión síncrona; todavía no se puede seleccionar desde el panel.</p></div>
+    <div class="card"><h3 class="section-title">Modo de procesamiento</h3><p class="helper-text">Se elige en el selector «Modo» de la barra superior. En Fog-Cloud el nodo local decide; en Cloud-only solo reenvía cada lectura y la decisión vuelve desde AWS.</p></div>
     <div class="card">
       <div class="building-section-head" style="margin-bottom: 14px">
         <h2 class="section-title" style="margin: 0">Flujo del sistema en tiempo real</h2>

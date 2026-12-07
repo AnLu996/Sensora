@@ -106,6 +106,10 @@ export function sendSimulationState(paused: boolean): Promise<{ command_id: stri
   return requestJson('/api/system/simulation', { method: 'POST', body: JSON.stringify({ paused }) })
 }
 
+export function sendProcessingMode(mode: 'fog-cloud' | 'cloud-only'): Promise<{ command_id: string }> {
+  return requestJson('/api/system/mode', { method: 'POST', body: JSON.stringify({ mode }) })
+}
+
 export function sendRoomMode(building_id: string, room_id: string, manual: boolean): Promise<{ command_id: string }> {
   return requestJson('/api/rooms/mode', { method: 'POST', body: JSON.stringify({ building_id, room_id, manual }) })
 }

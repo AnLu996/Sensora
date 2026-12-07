@@ -62,6 +62,7 @@ class CampusStateStore:
         self._active_sensors: dict[str, str] = {}
         self._anomalies: deque[dict[str, Any]] = deque(maxlen=100)
         self.simulation_paused: bool | None = None
+        self.processing_mode: str = "fog-cloud"
 
     def apply_event(self, event: BaseEvent) -> dict[str, Any]:
         serialized = event.model_dump(mode="json")
@@ -90,6 +91,8 @@ class CampusStateStore:
         elif isinstance(event, SystemControlAck):
             if event.success:
                 self.simulation_paused = event.paused
+                if event.mode is not None:
+                    self.processing_mode = event.mode.value
         elif isinstance(event, ActuatorAck):
             room = self._get_or_create_room(event.building_id, event.room_id)
             if event.success:

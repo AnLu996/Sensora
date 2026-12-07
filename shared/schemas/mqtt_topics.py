@@ -22,6 +22,10 @@ class MqttTopics:
         return f"campus/building/{building_id}/room/{room_id}/actuator/{actuator_type}/ack"
 
     @staticmethod
+    def anomaly(building_id: str, room_id: str) -> str:
+        return f"campus/building/{building_id}/room/{room_id}/anomaly"
+
+    @staticmethod
     def fog_heartbeat(fog_id: str) -> str:
         return f"campus/fog/{fog_id}/heartbeat"
 

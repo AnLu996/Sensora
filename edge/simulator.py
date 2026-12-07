@@ -24,12 +24,17 @@ def apply_system_control(runtime, topic, payload, publisher=None, lock=None):
     except Exception as exc:
         logger.warning("Invalid Edge system control: %s", exc)
         return None
+    changes = {"paused": cmd.paused}
+    if cmd.mode is not None:
+        changes["mode"] = cmd.mode.value
     if lock is None:
-        runtime["paused"] = cmd.paused
+        runtime.update(changes)
     else:
         with lock:
-            runtime["paused"] = cmd.paused
-    ack = SystemControlAck(command_id=cmd.event_id, trace_id=cmd.trace_id, paused=cmd.paused, success=True)
+            runtime.update(changes)
+    ack = SystemControlAck(
+        command_id=cmd.event_id, trace_id=cmd.trace_id, paused=cmd.paused, mode=cmd.mode, success=True
+    )
     if publisher and publisher.is_connected:
         publisher.publish(MqttTopics.EDGE_SYSTEM_ACK, json.loads(ack.to_json()), qos=1)
     return ack
@@ -158,7 +163,7 @@ def main() -> None:
 
     campus = Campus(building_count=args.buildings, rooms_per_building=args.rooms)
     campus_lock = threading.Lock()
-    runtime = {"paused": False}
+    runtime = {"paused": False, "mode": args.mode}
     summary = campus.get_summary()
 
     print("=" * 52)
@@ -203,7 +208,7 @@ def main() -> None:
             with campus_lock:
                 if not runtime["paused"]:
                     campus.update(args.interval)
-                    events = campus.collect_events(args.mode)
+                    events = campus.collect_events(runtime["mode"])
                 else:
                     events = []
                 summary = campus.get_summary()

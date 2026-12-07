@@ -97,6 +97,8 @@ export interface FogRemoteMetrics {
   aggregates_emitted?: number
   anomalies_emitted?: number
   outbox_pending?: number
+  cloud_requests?: number
+  cloud_bytes?: number
 }
 
 export interface FogNodeState {
@@ -123,6 +125,7 @@ export interface HealthStatus {
   cloud_mode: CloudMode
   ws_clients: number
   simulation_paused?: boolean | null
+  processing_mode?: 'fog-cloud' | 'cloud-only'
 }
 
 export interface MetricsSummary {

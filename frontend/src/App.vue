@@ -33,6 +33,7 @@ const {
   campusHistory, roomHistory, pendingCommands, commandFeedback, toggleActuator,
   pendingControls, controlFeedback, setRoomEnvironment, setSensorState,
   setSimulationPaused,
+  setProcessingMode,
   setRoomMode,
   initialLoading, nowMs, connectionState,
 } = useCampusLive()
@@ -65,8 +66,8 @@ const activeFog = computed(() => architecture.value.nodes.filter((node) => node.
           <span class="pill" :class="wsConnected ? 'ok' : 'warn'"><span class="dot"></span>WebSocket {{ wsConnected ? 'en vivo' : 'sin conexión' }}</span>
           <span class="pill" :class="health?.mqtt_connected ? 'ok' : 'danger'"><span class="dot"></span>MQTT {{ health?.mqtt_connected ? 'activo' : 'desconectado' }}</span>
           <span class="pill info">Fog {{ activeFog }}/{{ architecture.nodes.length }}</span>
-          <span class="pill violet">{{ !health ? 'Cloud sin verificar' : health.cloud_mode === 'cloud' ? 'Cloud configurado · sin verificar' : 'Cloud local · sin AWS' }}</span>
-          <label class="topbar-mode">Modo<select class="select" aria-label="Modo de procesamiento" value="fog-cloud" disabled title="Cloud-only requiere el circuito Cloud síncrono todavía pendiente"><option value="fog-cloud">Fog-Cloud</option><option value="cloud-only">Cloud-only · pendiente</option></select></label>
+          <span class="pill violet">{{ !health ? 'Cloud sin verificar' : health.cloud_mode === 'cloud' ? 'Cloud AWS configurado' : 'Cloud local · sin AWS' }}</span>
+          <label class="topbar-mode">Modo<select class="select" aria-label="Modo de procesamiento" :value="health?.processing_mode ?? 'fog-cloud'" :disabled="!health?.mqtt_connected || health.cloud_mode !== 'cloud' || Boolean(pendingControls['system-simulation'])" title="Cloud-only: el Fog solo reenvía y AWS decide" @change="setProcessingMode(($event.target as HTMLSelectElement).value as 'fog-cloud' | 'cloud-only')"><option value="fog-cloud">Fog-Cloud</option><option value="cloud-only">Cloud-only</option></select></label>
           <button type="button" class="topbar-pause" :disabled="!health?.mqtt_connected || Boolean(pendingControls['system-simulation'])" :title="controlFeedback['system-simulation'] || 'Pausa el simulador Edge; requiere confirmación MQTT'" @click="setSimulationPaused(health?.simulation_paused !== true)"><Play v-if="health?.simulation_paused" :size="15" /><Pause v-else :size="15" />{{ pendingControls['system-simulation'] ? 'Esperando Edge' : health?.simulation_paused ? 'Reanudar Edge' : 'Pausar Edge' }}</button>
           <button class="alert-button" type="button" :aria-label="`Alertas: ${campus.recent_anomalies.length}`" :aria-expanded="notificationsOpen" @click="notificationsOpen = !notificationsOpen"><Bell :size="17" /><span v-if="campus.recent_anomalies.length">{{ campus.recent_anomalies.length }}</span></button>
         </div>
@@ -84,7 +85,7 @@ const activeFog = computed(() => architecture.value.nodes.filter((node) => node.
           <CampusOverview v-if="activeTab === 'campus'" :campus="campus" :architecture="architecture" :now-ms="nowMs" :connection-state="connectionState" :campus-history="campusHistory" :room-history="roomHistory" :events="events" :pending-commands="pendingCommands" :command-feedback="commandFeedback" :pending-controls="pendingControls" :control-feedback="controlFeedback" :mqtt-connected="health?.mqtt_connected ?? false" :on-toggle-actuator="toggleActuator" :on-set-environment="setRoomEnvironment" :on-set-sensor="setSensorState" :on-set-mode="setRoomMode" />
           <ArchitectureLive v-else-if="activeTab === 'architecture'" :architecture="architecture" :health="health" :events="events" />
           <EventExplorer v-else-if="activeTab === 'events'" :live-events="events" :ws-connected="wsConnected" />
-          <AnalyticsView v-else-if="activeTab === 'analytics'" :campus="campus" :history="campusHistory" :metrics="metrics" :events="events" :now-ms="nowMs" />
+          <AnalyticsView v-else-if="activeTab === 'analytics'" :architecture="architecture" :campus="campus" :history="campusHistory" :metrics="metrics" :events="events" :now-ms="nowMs" />
           <ExperimentLab v-else-if="activeTab === 'experiments'" :metrics="metrics" :campus="campus" :mqtt-connected="health?.mqtt_connected ?? false" :pending-controls="pendingControls" :control-feedback="controlFeedback" :on-set-environment="setRoomEnvironment" :on-set-sensor="setSensorState" />
           <PredictionsView v-else-if="activeTab === 'predictions'" :campus="campus" />
         </KeepAlive>

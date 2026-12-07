@@ -18,7 +18,7 @@ from fog.mqtt_subscriber import MqttSubscriber
 from fog.outbox import SqliteOutbox
 from fog.rules_engine import RuleConfig, RulesEngine
 from shared.config import settings
-from shared.schemas.events import ActuatorCommand, BaseEvent, Mode, SensorReading
+from shared.schemas.events import ActuatorCommand, AnomalyDetected, BaseEvent, Mode, SensorReading
 from shared.schemas.mqtt_topics import MqttTopics
 
 logger = logging.getLogger(__name__)
@@ -157,6 +157,7 @@ class FogNode:
                 self._publish_command(event)
             else:
                 self.anomalies_emitted += 1
+                self._publish_anomaly(event)
             await self.outbox.enqueue(event)
             if self.verbose:
                 logger.info("Rule event [%s]: %s", event.event_type.value, event.to_json())
@@ -174,6 +175,7 @@ class FogNode:
         timeouts = self.rules.check_timeouts(now=now)
         for anomaly in timeouts:
             self.anomalies_emitted += 1
+            self._publish_anomaly(anomaly)
             await self.outbox.enqueue(anomaly)
 
         aggregates = self.aggregator.flush_if_ready(now=now)
@@ -204,6 +206,13 @@ class FogNode:
             return
         topic = MqttTopics.actuator_command(cmd.building_id, cmd.room_id, cmd.actuator_type)
         self.subscriber.publish_event(topic, cmd, qos=1)
+
+    def _publish_anomaly(self, anomaly: AnomalyDetected) -> None:
+        """Publica la alerta en la red local para que el dashboard la vea sin pasar por la nube."""
+        if self.subscriber is None:
+            return
+        topic = MqttTopics.anomaly(anomaly.building_id, anomaly.room_id)
+        self.subscriber.publish_event(topic, anomaly, qos=1)
 
     async def get_status(self) -> dict:
         return {

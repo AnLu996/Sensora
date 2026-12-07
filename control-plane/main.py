@@ -27,7 +27,7 @@ from typing import Literal
 from state import CampusStateStore
 
 from shared.config import settings
-from shared.schemas.events import ActuatorCommand, BaseEvent, FogHeartbeat, RoomControlCommand, SystemControlCommand
+from shared.schemas.events import ActuatorCommand, BaseEvent, FogHeartbeat, Mode, RoomControlCommand, SystemControlCommand
 from shared.schemas.mqtt_topics import MqttTopics
 
 logger = logging.getLogger(__name__)
@@ -81,6 +81,10 @@ class RoomModeRequest(BaseModel):
 
 class SimulationRequest(BaseModel):
     paused: bool
+
+
+class ModeRequest(BaseModel):
+    mode: Mode
 
 
 class PredictionRequest(BaseModel):
@@ -207,6 +211,7 @@ class ControlPlaneService:
             "cloud_mode": "cloud" if self.cloud.cloud_enabled else "local-mock",
             "ws_clients": self.ws_hub.client_count,
             "simulation_paused": self.state.simulation_paused,
+            "processing_mode": self.state.processing_mode,
         }
 
 
@@ -339,6 +344,15 @@ def create_app(service: ControlPlaneService | None = None) -> FastAPI:
     @app.post("/api/system/simulation")
     async def set_simulation(req: SimulationRequest) -> dict[str, Any]:
         cmd = SystemControlCommand(paused=req.paused)
+        published = svc.mqtt.publish_event(MqttTopics.EDGE_SYSTEM_CONTROL, cmd, qos=1) if svc.mqtt else False
+        if not published:
+            raise HTTPException(status_code=503, detail="Broker MQTT desconectado")
+        await svc.handle_event(cmd)
+        return {"published_mqtt": True, "command_id": cmd.event_id}
+
+    @app.post("/api/system/mode")
+    async def set_processing_mode(req: ModeRequest) -> dict[str, Any]:
+        cmd = SystemControlCommand(paused=bool(svc.state.simulation_paused), mode=req.mode)
         published = svc.mqtt.publish_event(MqttTopics.EDGE_SYSTEM_CONTROL, cmd, qos=1) if svc.mqtt else False
         if not published:
             raise HTTPException(status_code=503, detail="Broker MQTT desconectado")

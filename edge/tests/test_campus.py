@@ -195,3 +195,18 @@ def test_manual_mode_rejects_fog_command_and_accepts_operator_command():
     accepted = apply_actuator_command(campus, MqttTopics.actuator_command("A", "A101", "ac"), {**payload, "fog_id": "control-plane"})
     assert accepted.success is True
     assert room.actuators["ac"].state is True
+
+
+def test_system_control_switches_processing_mode():
+    from edge.simulator import apply_system_control
+    from shared.schemas.events import Mode, SystemControlCommand
+    from shared.schemas.mqtt_topics import MqttTopics
+
+    runtime = {"paused": False, "mode": "fog-cloud"}
+    command = SystemControlCommand(paused=False, mode=Mode.CLOUD_ONLY)
+    ack = apply_system_control(runtime, MqttTopics.EDGE_SYSTEM_CONTROL, command.model_dump(mode="json"))
+    assert runtime["mode"] == "cloud-only" and ack.mode == Mode.CLOUD_ONLY
+
+    pause = SystemControlCommand(paused=True)  # pausar no cambia el modo
+    apply_system_control(runtime, MqttTopics.EDGE_SYSTEM_CONTROL, pause.model_dump(mode="json"))
+    assert runtime == {"paused": True, "mode": "cloud-only"}

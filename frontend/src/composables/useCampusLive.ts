@@ -11,6 +11,7 @@ import {
   sendRoomMode,
   sendSensorState,
   sendSimulationState,
+  sendProcessingMode,
 } from '@/services/api'
 import type {
   ArchitectureSnapshot,
@@ -184,7 +185,10 @@ export function useCampusLive() {
         delete pendingControls.value['system-simulation']
         controlFeedback.value['system-simulation'] = ev.success ? (ev.paused ? 'Edge pausado' : 'Edge reanudado') : 'Edge rechazó el cambio'
       }
-      if (ev.success && health.value) health.value.simulation_paused = ev.paused
+      if (ev.success && health.value) {
+        health.value.simulation_paused = ev.paused
+        if (ev.mode === 'fog-cloud' || ev.mode === 'cloud-only') health.value.processing_mode = ev.mode
+      }
     } else if (
       ev.event_type === 'room_control_ack' && ev.room_id && ev.control
     ) {
@@ -443,6 +447,10 @@ export function useCampusLive() {
     }))
   }
 
+  function setProcessingMode(mode: 'fog-cloud' | 'cloud-only') {
+    return sendControl('system-simulation', () => sendProcessingMode(mode))
+  }
+
   function setSimulationPaused(paused: boolean) {
     return sendControl('system-simulation', () => sendSimulationState(paused))
   }
@@ -493,6 +501,7 @@ export function useCampusLive() {
     setRoomEnvironment,
     setSensorState,
     setSimulationPaused,
+    setProcessingMode,
     setRoomMode,
   }
 }
