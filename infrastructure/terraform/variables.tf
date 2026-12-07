@@ -159,3 +159,17 @@ variable "eks_desired_size" {
   type    = number
   default = 2
 }
+
+# ── Alertas y autenticación ──────────────────────────────────────────────────
+# Pasar por entorno (TF_VAR_alert_email, TF_VAR_api_key); no escribirlos en el repo.
+variable "alert_email" {
+  description = "Correo que recibe las alertas SNS. Vacío = sin suscripción."
+  type        = string
+  default     = ""
+}
+
+variable "api_key" {
+  description = "Clave exigida en la cabecera x-api-key. Vacío = API sin autenticación."
+  type        = string
+  default     = ""
+}

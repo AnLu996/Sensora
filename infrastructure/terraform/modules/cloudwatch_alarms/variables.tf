@@ -23,3 +23,9 @@ variable "p99_latency_threshold_ms" {
   type        = number
   default     = 3000
 }
+
+variable "alarm_actions" {
+  description = "ARNs (SNS) a notificar cuando una alarma se activa"
+  type        = list(string)
+  default     = []
+}

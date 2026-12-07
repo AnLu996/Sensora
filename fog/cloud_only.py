@@ -11,6 +11,7 @@ from typing import Callable
 
 import httpx
 
+from shared.api_auth import api_key_headers
 from shared.schemas.events import ActuatorCommand, Mode, SensorReading
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ class CloudOnlyRelay:
             self.bytes_sent += len(body.encode())
             try:
                 response = await self.client.post(
-                    self.url + path, content=body, headers={"Content-Type": "application/json"}
+                    self.url + path, content=body, headers={"Content-Type": "application/json", **api_key_headers()}
                 )
                 response.raise_for_status()
                 return response

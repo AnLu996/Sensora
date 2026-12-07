@@ -20,6 +20,7 @@ from uuid import uuid4
 import httpx
 import paho.mqtt.client as mqtt
 
+from shared.api_auth import api_key_headers
 from shared.schemas.events import SensorReading
 from shared.schemas.mqtt_topics import MqttTopics
 
@@ -281,11 +282,11 @@ def e7() -> dict:
     """Idempotencia (mismo event_id dos veces) y rechazo de mensaje inválido en la nube."""
     event = json.loads(reading("A", "A101", "temperature", 22, "fog-cloud"))
     event["event_id"] = f"idem-{uuid4()}"
-    codes = [httpx.post(f"{API}/v1/events", json=event, timeout=15).status_code for _ in range(2)]
+    codes = [httpx.post(f"{API}/v1/events", json=event, headers=api_key_headers(), timeout=15).status_code for _ in range(2)]
     time.sleep(20)
     items = httpx.get(f"{API}/v1/history", params={"building_id": "A", "trace_id": event["trace_id"],
-                                                    "limit": 500}, timeout=20).json()["items"]
-    invalid = httpx.post(f"{API}/v1/events", json={"event_id": "x"}, timeout=15)
+                                                    "limit": 500}, headers=api_key_headers(), timeout=20).json()["items"]
+    invalid = httpx.post(f"{API}/v1/events", json={"event_id": "x"}, headers=api_key_headers(), timeout=15)
     return {"responses_for_duplicate": codes,
             "records_stored": sum(i["event_id"] == event["event_id"] for i in items),
             "invalid_message_status": invalid.status_code}

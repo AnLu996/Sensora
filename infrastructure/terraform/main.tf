@@ -116,6 +116,31 @@ module "sqs" {
   environment        = var.environment
 }
 
+# ── SNS (alertas) y S3 (archivo histórico) ───────────────────────────────────
+module "notifications" {
+  source = "./modules/notifications"
+
+  project             = var.project
+  environment         = var.environment
+  aws_region          = var.aws_region
+  alert_email         = var.alert_email
+  create_vpc_endpoint = var.create_vpc
+  vpc_id              = var.create_vpc ? module.vpc[0].vpc_id : ""
+  private_subnet_ids  = local.private_subnet_ids
+  endpoints_sg_id     = var.create_vpc ? module.vpc_endpoints[0].endpoints_sg_id : ""
+}
+
+module "archive" {
+  source = "./modules/archive"
+
+  project                = var.project
+  environment            = var.environment
+  aws_region             = var.aws_region
+  create_vpc_endpoint    = var.create_vpc
+  vpc_id                 = var.create_vpc ? module.vpc[0].vpc_id : ""
+  private_route_table_id = var.create_vpc ? module.vpc[0].private_route_table_id : ""
+}
+
 # ── Lambda: ingest_handler ────────────────────────────────────────────────────
 module "lambda_ingest" {
   source = "./modules/lambda"
@@ -164,6 +189,8 @@ module "lambda_process" {
   environment_variables = {
     DYNAMODB_TABLE  = module.dynamodb.table_name
     AWS_REGION_NAME = var.aws_region
+    SNS_TOPIC_ARN   = module.notifications.topic_arn
+    ARCHIVE_BUCKET  = module.archive.bucket_name
   }
 
   depends_on = [module.vpc_endpoints]
@@ -262,15 +289,39 @@ module "api_gateway" {
 
   predict_invoke_arn    = module.lambda_predict.invoke_arn
   predict_function_name = module.lambda_predict.function_name
+
+  api_key                  = var.api_key
+  authorizer_invoke_arn    = var.api_key == "" ? "" : module.lambda_authorizer[0].invoke_arn
+  authorizer_function_name = var.api_key == "" ? "" : module.lambda_authorizer[0].function_name
+}
+
+# ── Lambda: authorizer (valida la cabecera x-api-key) ─────────────────────────
+module "lambda_authorizer" {
+  source = "./modules/lambda"
+  count  = var.api_key == "" ? 0 : 1
+
+  function_name      = "authorizer"
+  project            = var.project
+  environment        = var.environment
+  source_dir         = "${local.functions_path}/authorizer"
+  role_arn           = module.iam.role_arn
+  timeout            = 5
+  memory_size        = 128
+  log_retention_days = var.lambda_log_retention_days
+
+  environment_variables = {
+    API_KEY = var.api_key
+  }
 }
 
 # ── CloudWatch Alarms (Observabilidad: DLQ, errores Lambda, latencia p99) ────
 module "cloudwatch_alarms" {
   source = "./modules/cloudwatch_alarms"
 
-  project     = var.project
-  environment = var.environment
-  dlq_name    = var.sqs_dlq_name
+  project       = var.project
+  environment   = var.environment
+  dlq_name      = var.sqs_dlq_name
+  alarm_actions = [module.notifications.topic_arn]
 
   lambda_function_names = {
     ingest      = module.lambda_ingest.function_name

@@ -14,6 +14,7 @@ resource "aws_cloudwatch_metric_alarm" "dlq_depth" {
   statistic           = "Maximum"
   threshold           = 0
   treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
 
   dimensions = {
     QueueName = var.dlq_name
@@ -38,6 +39,7 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
   statistic           = "Sum"
   threshold           = 1
   treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
 
   dimensions = {
     FunctionName = each.value
@@ -61,6 +63,7 @@ resource "aws_cloudwatch_metric_alarm" "ingest_p99_latency" {
   extended_statistic  = "p99"
   threshold           = var.p99_latency_threshold_ms
   treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
 
   dimensions = {
     FunctionName = var.lambda_function_names["ingest"]

@@ -9,6 +9,7 @@ from botocore.awsrequest import AWSRequest
 from botocore.session import Session
 from state import CampusStateStore
 
+from shared.api_auth import api_key_headers
 from shared.time_features import current_time_features
 
 logger = logging.getLogger(__name__)
@@ -180,7 +181,7 @@ class CloudProxyClient:
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
     ) -> httpx.Response | None:
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = api_key_headers()
         body_bytes = b""
         if json_body is not None:
             import json

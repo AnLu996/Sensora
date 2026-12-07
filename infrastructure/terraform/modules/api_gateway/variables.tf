@@ -41,3 +41,18 @@ variable "predict_invoke_arn" {
 variable "predict_function_name" {
   type = string
 }
+
+variable "api_key" {
+  type    = string
+  default = ""
+}
+
+variable "authorizer_invoke_arn" {
+  type    = string
+  default = ""
+}
+
+variable "authorizer_function_name" {
+  type    = string
+  default = ""
+}

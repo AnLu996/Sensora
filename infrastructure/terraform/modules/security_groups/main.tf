@@ -121,6 +121,10 @@ data "aws_prefix_list" "dynamodb" {
   name = "com.amazonaws.${data.aws_region.current.name}.dynamodb"
 }
 
+data "aws_prefix_list" "s3" {
+  name = "com.amazonaws.${data.aws_region.current.name}.s3"
+}
+
 # ── Lambda ────────────────────────────────────────────────────────────────────
 resource "aws_security_group" "lambda" {
   name        = "${local.name}-sg-lambda"
@@ -141,6 +145,14 @@ resource "aws_security_group" "lambda" {
     to_port         = 443
     protocol        = "tcp"
     prefix_list_ids = [data.aws_prefix_list.dynamodb.id]
+  }
+
+  egress {
+    description     = "HTTPS to S3 Gateway VPC endpoint"
+    from_port       = 443
+    to_port         = 443
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_prefix_list.s3.id]
   }
 
   tags = { Name = "${local.name}-sg-lambda" }

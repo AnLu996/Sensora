@@ -100,3 +100,12 @@ output "cloudwatch_alarm_names" {
   description = "Alarmas CloudWatch configuradas para observabilidad"
   value       = module.cloudwatch_alarms.alarm_names
 }
+
+# ── Alertas y archivo ─────────────────────────────────────────────────────────
+output "sns_alerts_topic_arn" {
+  value = module.notifications.topic_arn
+}
+
+output "archive_bucket" {
+  value = module.archive.bucket_name
+}

@@ -92,6 +92,9 @@ jobs:
       - name: Terraform apply (requiere estado remoto o cuenta limpia)
         if: ${{ inputs.deploy_terraform == 'true' }}
         working-directory: infrastructure/terraform
+        env:
+          TF_VAR_api_key: ${{ secrets.API_KEY }}
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
         run: |
           terraform init -input=false
           terraform apply -var-file=environments/academy.tfvars -auto-approve -no-color
@@ -100,6 +103,7 @@ jobs:
         if: ${{ inputs.run_smoke_test == 'true' }}
         env:
           API_GATEWAY_URL: ${{ secrets.API_GATEWAY_URL }}
+          API_KEY: ${{ secrets.API_KEY }}
         run: |
           python - <<'PY'
           import json, os, urllib.request
@@ -111,7 +115,7 @@ jobs:
               req = urllib.request.Request(
                   f"{base}{path}",
                   data=json.dumps(payload).encode("utf-8"),
-                  headers={"Content-Type": "application/json"},
+                  headers={"Content-Type": "application/json", "x-api-key": os.environ.get("API_KEY", "")},
                   method="POST",
               )
               with urllib.request.urlopen(req, timeout=20) as resp:

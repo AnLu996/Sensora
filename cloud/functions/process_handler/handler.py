@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Attr
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,9 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 TTL_DAYS = int(os.environ.get("DYNAMODB_TTL_DAYS", "7"))
 SECONDS_PER_DAY = 86400
+ALERT_COOLDOWN_SECONDS = int(os.environ.get("ALERT_COOLDOWN_SECONDS", "600"))
+# Avisos y archivo son secundarios: tiempos cortos para no agotar los 15 s de la Lambda.
+_SINK_CONFIG = Config(connect_timeout=2, read_timeout=3, retries={"max_attempts": 1})
 
 
 # ── Excepciones de dominio ────────────────────────────────────────────────────
@@ -131,18 +135,72 @@ class DynamoEventRepository:
             raise PersistenceError(f"Error de conexión con DynamoDB: {exc}") from exc
 
 
+# ── Salidas secundarias: avisos (SNS) y archivo histórico (S3) ────────────────
+class SnsAlertNotifier:
+    """Publica en SNS las anomalías nuevas, sin repetir aula y regla durante el enfriamiento."""
+
+    def __init__(self, client: Any, topic_arn: str, cooldown_seconds: int = ALERT_COOLDOWN_SECONDS) -> None:
+        self._client = client
+        self._topic_arn = topic_arn
+        self._cooldown = cooldown_seconds
+        self._last_sent: dict[tuple[str, str, str], float] = {}
+
+    def handle(self, items: list[dict[str, Any]]) -> None:
+        for item in items:
+            if item.get("event_type") != "anomaly_detected":
+                continue
+            key = tuple(str(item.get(k, "")) for k in ("building_id", "room_id", "rule_name"))
+            now = time.monotonic()
+            if key in self._last_sent and now - self._last_sent[key] < self._cooldown:
+                continue
+            building, room, rule = key
+            self._client.publish(
+                TopicArn=self._topic_arn,
+                Subject=f"CampusPulse: {rule} en {room}"[:100],
+                Message=(
+                    f"Edificio {building}, aula {room}\n"
+                    f"Regla: {rule}\n"
+                    f"{item.get('metric')}: {item.get('value')} (umbral {item.get('threshold')})\n"
+                    f"Hora (UTC): {item.get('timestamp')}\n"
+                    f"event_id: {item.get('event_id')}"
+                ),
+            )
+            self._last_sent[key] = now
+
+
+class S3EventArchiver:
+    """Guarda cada lote nuevo como un objeto JSON Lines particionado por fecha."""
+
+    def __init__(self, client: Any, bucket: str) -> None:
+        self._client = client
+        self._bucket = bucket
+
+    def handle(self, items: list[dict[str, Any]]) -> None:
+        if not items:
+            return
+        day = datetime.now(timezone.utc).strftime("%Y/%m/%d")
+        body = "".join(json.dumps(item, default=float) + "\n" for item in items)
+        self._client.put_object(
+            Bucket=self._bucket,
+            Key=f"events/{day}/{items[0]['event_id']}.jsonl",
+            Body=body.encode(),
+            ContentType="application/x-ndjson",
+        )
+
+
 # ── Capa de lógica de negocio ─────────────────────────────────────────────────
 class ProcessBatchService:
     """Procesa un lote de registros SQS aislando fallos individuales."""
 
-    def __init__(self, repository: EventRepository, ttl_days: int = TTL_DAYS) -> None:
+    def __init__(self, repository: EventRepository, ttl_days: int = TTL_DAYS, sinks: tuple = ()) -> None:
         self._repository = repository
+        self._sinks = sinks
         self._ttl_days = ttl_days
 
     def process_records(self, records: list[dict[str, Any]]) -> dict[str, list[dict[str, str]]]:
         """Itera los registros del lote y retorna `batchItemFailures` solo para errores reales."""
         failures: list[dict[str, str]] = []
-        persisted = 0
+        saved: list[dict[str, Any]] = []
         duplicates = 0
 
         for record in records:
@@ -150,7 +208,7 @@ class ProcessBatchService:
             try:
                 item = normalize_event_item(record.get("body", ""), ttl_days=self._ttl_days)
                 self._repository.save_idempotent(item)
-                persisted += 1
+                saved.append(item)
             except DuplicateEventError as exc:
                 # Duplicado es un resultado exitoso bajo idempotencia: NO reintentar
                 duplicates += 1
@@ -167,10 +225,17 @@ class ProcessBatchService:
                 logger.exception("Error inesperado procesando mensaje %s: %s", message_id, exc)
                 failures.append({"itemIdentifier": message_id})
 
+        # El evento ya está en DynamoDB: un fallo aquí se registra, pero no se reintenta.
+        for sink in self._sinks:
+            try:
+                sink.handle(saved)
+            except Exception as exc:
+                logger.error(json.dumps({"action": "sink_failed", "sink": type(sink).__name__, "detail": str(exc)}))
+
         logger.info(json.dumps({
             "action": "batch_processed",
             "total": len(records),
-            "persisted": persisted,
+            "persisted": len(saved),
             "duplicates": duplicates,
             "failed": len(failures),
         }))
@@ -189,7 +254,16 @@ def _get_service() -> ProcessBatchService:
         table_name = os.environ["DYNAMODB_TABLE"]
         dynamodb = boto3.resource("dynamodb", region_name=region)
         table = dynamodb.Table(table_name)
-        _cached_service = ProcessBatchService(DynamoEventRepository(table), ttl_days=TTL_DAYS)
+        sinks: list[Any] = []
+        if os.environ.get("SNS_TOPIC_ARN"):
+            client = boto3.client("sns", region_name=region, config=_SINK_CONFIG)
+            sinks.append(SnsAlertNotifier(client, os.environ["SNS_TOPIC_ARN"]))
+        if os.environ.get("ARCHIVE_BUCKET"):
+            client = boto3.client("s3", region_name=region, config=_SINK_CONFIG)
+            sinks.append(S3EventArchiver(client, os.environ["ARCHIVE_BUCKET"]))
+        _cached_service = ProcessBatchService(
+            DynamoEventRepository(table), ttl_days=TTL_DAYS, sinks=tuple(sinks)
+        )
     return _cached_service
 
 

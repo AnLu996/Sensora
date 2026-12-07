@@ -11,7 +11,7 @@ resource "aws_apigatewayv2_api" "this" {
   cors_configuration {
     allow_origins = ["*"]
     allow_methods = ["GET", "POST", "OPTIONS"]
-    allow_headers = ["content-type", "authorization", "x-trace-id"]
+    allow_headers = ["content-type", "authorization", "x-trace-id", "x-api-key"]
     max_age       = 300
   }
 
@@ -51,7 +51,11 @@ resource "aws_apigatewayv2_integration" "ingest" {
 }
 
 resource "aws_apigatewayv2_route" "ingest" {
-  api_id    = aws_apigatewayv2_api.this.id
+  api_id = aws_apigatewayv2_api.this.id
+
+  authorization_type = var.api_key == "" ? "NONE" : "CUSTOM"
+  authorizer_id      = var.api_key == "" ? null : aws_apigatewayv2_authorizer.api_key[0].id
+
   route_key = "POST /v1/events"
   target    = "integrations/${aws_apigatewayv2_integration.ingest.id}"
 }
@@ -73,13 +77,21 @@ resource "aws_apigatewayv2_integration" "query" {
 }
 
 resource "aws_apigatewayv2_route" "query_by_id" {
-  api_id    = aws_apigatewayv2_api.this.id
+  api_id = aws_apigatewayv2_api.this.id
+
+  authorization_type = var.api_key == "" ? "NONE" : "CUSTOM"
+  authorizer_id      = var.api_key == "" ? null : aws_apigatewayv2_authorizer.api_key[0].id
+
   route_key = "GET /v1/events/{id}"
   target    = "integrations/${aws_apigatewayv2_integration.query.id}"
 }
 
 resource "aws_apigatewayv2_route" "query_history" {
-  api_id    = aws_apigatewayv2_api.this.id
+  api_id = aws_apigatewayv2_api.this.id
+
+  authorization_type = var.api_key == "" ? "NONE" : "CUSTOM"
+  authorizer_id      = var.api_key == "" ? null : aws_apigatewayv2_authorizer.api_key[0].id
+
   route_key = "GET /v1/history"
   target    = "integrations/${aws_apigatewayv2_integration.query.id}"
 }
@@ -101,7 +113,11 @@ resource "aws_apigatewayv2_integration" "cloud_rules" {
 }
 
 resource "aws_apigatewayv2_route" "decisions" {
-  api_id    = aws_apigatewayv2_api.this.id
+  api_id = aws_apigatewayv2_api.this.id
+
+  authorization_type = var.api_key == "" ? "NONE" : "CUSTOM"
+  authorizer_id      = var.api_key == "" ? null : aws_apigatewayv2_authorizer.api_key[0].id
+
   route_key = "POST /v1/decisions"
   target    = "integrations/${aws_apigatewayv2_integration.cloud_rules.id}"
 }
@@ -123,7 +139,11 @@ resource "aws_apigatewayv2_integration" "predict" {
 }
 
 resource "aws_apigatewayv2_route" "predictions" {
-  api_id    = aws_apigatewayv2_api.this.id
+  api_id = aws_apigatewayv2_api.this.id
+
+  authorization_type = var.api_key == "" ? "NONE" : "CUSTOM"
+  authorizer_id      = var.api_key == "" ? null : aws_apigatewayv2_authorizer.api_key[0].id
+
   route_key = "POST /v1/predictions"
   target    = "integrations/${aws_apigatewayv2_integration.predict.id}"
 }
@@ -132,6 +152,28 @@ resource "aws_lambda_permission" "predict" {
   statement_id  = "AllowAPIGW-predict"
   action        = "lambda:InvokeFunction"
   function_name = var.predict_function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*/*"
+}
+
+# ── Autorizador por clave (x-api-key) ─────────────────────────────────────────
+resource "aws_apigatewayv2_authorizer" "api_key" {
+  count                             = var.api_key == "" ? 0 : 1
+  api_id                            = aws_apigatewayv2_api.this.id
+  name                              = "${local.api_name}-api-key"
+  authorizer_type                   = "REQUEST"
+  authorizer_uri                    = var.authorizer_invoke_arn
+  authorizer_payload_format_version = "2.0"
+  enable_simple_responses           = true
+  identity_sources                  = ["$request.header.x-api-key"]
+  authorizer_result_ttl_in_seconds  = 300
+}
+
+resource "aws_lambda_permission" "authorizer" {
+  count         = var.api_key == "" ? 0 : 1
+  statement_id  = "AllowAPIGW-authorizer"
+  action        = "lambda:InvokeFunction"
+  function_name = var.authorizer_function_name
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*/*"
 }

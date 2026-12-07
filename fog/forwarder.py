@@ -9,6 +9,7 @@ from botocore.awsrequest import AWSRequest
 from botocore.session import Session
 
 from fog.outbox import OutboxRecord, SqliteOutbox
+from shared.api_auth import api_key_headers
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ class CloudForwarder:
         return FlushResult(attempted=len(records), sent=sent, failed=failed)
 
     async def _send_record(self, url: str, record: OutboxRecord) -> tuple[bool, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", **api_key_headers()}
         if self.sign_requests:
             signed_headers = self._sign_headers(url, record.payload, headers)
             if signed_headers is not None:
