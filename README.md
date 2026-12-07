@@ -50,7 +50,6 @@ flowchart TD
         FA[fog-a\nBuilding A]
         FB[fog-b\nBuilding B]
         FC[fog-c\nBuilding C]
-        HPA[HPA\nCPU > 70%]
         HB[Heartbeat\ncada 2s]
         RULES[Rules Engine\nhistéresis]
         AGG[Aggregator\nventana 30s]
@@ -58,7 +57,6 @@ flowchart TD
         FA & FB & FC --> RULES
         FA & FB & FC --> AGG
         AGG --> OUTBOX
-        HPA -. escala .-> FA & FB & FC
         HB -. monitorea .-> FA & FB & FC
     end
 
