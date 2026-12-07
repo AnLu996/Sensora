@@ -1,0 +1,55 @@
+{
+  "run_at": "2026-12-07T09:40:02.745110+00:00",
+  "48": {
+    "sent": 720,
+    "processed": 720,
+    "throughput_per_s": 24.0,
+    "latency_under_load": {
+      "n": 10,
+      "mean_ms": 43.7,
+      "median_ms": 43.9,
+      "p95_ms": 45.2,
+      "max_ms": 45.2,
+      "without_response": 0
+    }
+  },
+  "100": {
+    "sent": 1500,
+    "processed": 1500,
+    "throughput_per_s": 50.0,
+    "latency_under_load": {
+      "n": 10,
+      "mean_ms": 43.7,
+      "median_ms": 43.7,
+      "p95_ms": 44.7,
+      "max_ms": 44.7,
+      "without_response": 0
+    }
+  },
+  "500": {
+    "sent": 7500,
+    "processed": 7500,
+    "throughput_per_s": 250.0,
+    "latency_under_load": {
+      "n": 10,
+      "mean_ms": 46.7,
+      "median_ms": 43.8,
+      "p95_ms": 56.9,
+      "max_ms": 56.9,
+      "without_response": 0
+    }
+  },
+  "1000": {
+    "sent": 15000,
+    "processed": 15000,
+    "throughput_per_s": 500.0,
+    "latency_under_load": {
+      "n": 10,
+      "mean_ms": 42.4,
+      "median_ms": 41.8,
+      "p95_ms": 45.0,
+      "max_ms": 45.0,
+      "without_response": 0
+    }
+  }
+}

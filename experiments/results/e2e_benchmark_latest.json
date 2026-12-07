@@ -1,0 +1,90 @@
+{
+  "measured_at_utc": "2026-12-07T10:15:53.169063+00:00",
+  "api_gateway_url": "https://01sbh03cg5.execute-api.us-east-1.amazonaws.com",
+  "E1_latency": {
+    "samples": 20,
+    "fog_local_ms": {
+      "avg": 0.0171,
+      "p50": 0.018,
+      "p95": 0.025
+    },
+    "cloud_only_aws_ms": {
+      "avg": 486.98,
+      "p50": 418.062,
+      "p95": 604.493
+    },
+    "speedup_factor": 28478.4
+  },
+  "E2_traffic_reduction": {
+    "total_edge_readings": 88080,
+    "total_events_sent_to_cloud": 628,
+    "traffic_reduction_pct": 99.29,
+    "nodes": {
+      "fog-a": {
+        "readings_processed": 29280,
+        "aggregates_emitted": 118,
+        "anomalies_emitted": 91,
+        "outbox_pending": 2,
+        "buildings": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "fog-b": {
+        "readings_processed": 29184,
+        "aggregates_emitted": 118,
+        "anomalies_emitted": 92,
+        "outbox_pending": 2,
+        "buildings": [
+          "B",
+          "A",
+          "C"
+        ]
+      },
+      "fog-c": {
+        "readings_processed": 29616,
+        "aggregates_emitted": 117,
+        "anomalies_emitted": 92,
+        "outbox_pending": 0,
+        "buildings": [
+          "C",
+          "B",
+          "A"
+        ]
+      }
+    }
+  },
+  "ML_live_predictions": {
+    "A": {
+      "status": 200,
+      "source": "cloud",
+      "model_version": "1.0.0",
+      "predicted_energy_w": 952.26,
+      "latency_ms": 2982.28
+    },
+    "B": {
+      "status": 200,
+      "source": "cloud",
+      "model_version": "1.0.0",
+      "predicted_energy_w": 1488.6,
+      "latency_ms": 2183.11
+    },
+    "C": {
+      "status": 200,
+      "source": "cloud",
+      "model_version": "1.0.0",
+      "predicted_energy_w": 1204.65,
+      "latency_ms": 2209.87
+    }
+  },
+  "E4_fog_failover": {
+    "target_container": "campuspulse-fog-a",
+    "epoch_before": 395,
+    "epoch_after": 398,
+    "failover_detection_and_reassignment_seconds": 6.98,
+    "reassigned_building_A_to": "fog-b",
+    "meets_sla_under_15s": true,
+    "fog_a_recovered_online": true
+  }
+}

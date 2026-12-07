@@ -1,0 +1,116 @@
+name: CampusPulse CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: Python Tests (Edge, Fog, Cloud, Control Plane & ML)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Static syntax check
+        run: |
+          python -m py_compile shared/schemas/events.py shared/schemas/mqtt_topics.py shared/config.py
+          python -m py_compile cloud/functions/ingest_handler/handler.py \
+            cloud/functions/process_handler/handler.py \
+            cloud/functions/query_handler/handler.py \
+            cloud/functions/cloud_rules_handler/handler.py \
+            cloud/functions/predict_handler/handler.py
+
+      - name: Verify ML Ridge pipeline (dataset -> train -> evaluate)
+        run: |
+          python ml/generate_dataset.py
+          python ml/train.py
+          python ml/evaluate.py
+
+      - name: Run full pytest suite (Edge + Fog + Cloud/moto + Control Plane + ML)
+        run: |
+          python -m pytest edge/tests/ fog/tests/ cloud/tests/ control-plane/tests/ ml/tests/ \
+            -v --tb=short --cov=cloud/functions --cov=ml --cov-report=term-missing
+
+  terraform-validate:
+    name: Terraform Validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validate
+        run: terraform validate -no-color
+
+      - name: Terraform fmt check (advisory)
+        continue-on-error: true
+        run: terraform fmt -check -recursive -diff
+
+  frontend-build:
+    name: Frontend Build & Type Check (Vue 3)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run frontend unit tests
+        run: bun test
+
+      - name: Type-check & build production bundle
+        run: bun run build
+
+  docker-build:
+    name: Docker Build Check (Fog & Control Plane)
+    runs-on: ubuntu-latest
+    needs: [python-tests]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Fog Docker image
+        run: docker build -f fog/Dockerfile -t campuspulse/fog:ci .
+
+      - name: Build Control Plane Docker image
+        run: docker build -f control-plane/Dockerfile -t campuspulse/control-plane:ci .

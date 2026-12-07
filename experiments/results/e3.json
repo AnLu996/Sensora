@@ -1,0 +1,15 @@
+{
+  "run_at": "2026-12-07T09:35:02.874040+00:00",
+  "local_latency_while_disconnected": {
+    "n": 10,
+    "mean_ms": 45.9,
+    "median_ms": 43.3,
+    "p95_ms": 71.1,
+    "max_ms": 71.1,
+    "without_response": 0
+  },
+  "commands_while_disconnected": 28,
+  "events_buffered": 99,
+  "events_still_pending": 0,
+  "drain_seconds_after_reconnect": 26.2
+}

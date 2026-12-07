@@ -1,0 +1,19 @@
+{
+  "run_at": "2026-12-07T09:26:42.753439+00:00",
+  "fog-cloud": {
+    "n": 30,
+    "mean_ms": 43.9,
+    "median_ms": 44.0,
+    "p95_ms": 44.9,
+    "max_ms": 45.0,
+    "without_response": 0
+  },
+  "cloud-only": {
+    "n": 30,
+    "mean_ms": 251.6,
+    "median_ms": 226.3,
+    "p95_ms": 320.7,
+    "max_ms": 322.8,
+    "without_response": 0
+  }
+}

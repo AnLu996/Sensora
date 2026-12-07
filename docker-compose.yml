@@ -1,0 +1,97 @@
+x-fog-common: &fog-common
+  build:
+    context: .
+    dockerfile: fog/Dockerfile
+  depends_on:
+    - mqtt
+  restart: unless-stopped
+  environment: &fog-env
+    MQTT_HOST: mqtt
+    MQTT_PORT: 1883
+    MQTT_ALT_HOST: mqtt
+    MQTT_ALT_PORT: 1883
+    FOG_AGGREGATION_WINDOW: ${FOG_AGGREGATION_WINDOW:-30}
+    FOG_HEARTBEAT_INTERVAL: ${FOG_HEARTBEAT_INTERVAL:-2.0}
+    FOG_OUTBOX_PATH: /data/fog_outbox.db
+    API_GATEWAY_URL: ${API_GATEWAY_URL:-}
+    API_KEY: ${API_KEY:-}
+    AWS_REGION: ${AWS_REGION:-us-east-1}
+    # Sin esto, buscar credenciales inexistentes congela el proceso 2 s en cada envío.
+    AWS_EC2_METADATA_DISABLED: "true"
+
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: campuspulse-mqtt
+    ports:
+      - "18830:1883"
+      - "9001:9001"
+    volumes:
+      - ./infrastructure/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped
+
+  fog-a:
+    <<: *fog-common
+    container_name: campuspulse-fog-a
+    ports:
+      - "8001:8000"
+    volumes:
+      - fog_a_data:/data
+    environment:
+      <<: *fog-env
+      FOG_ID: fog-a
+      FOG_BUILDING_ID: A
+
+  fog-b:
+    <<: *fog-common
+    container_name: campuspulse-fog-b
+    ports:
+      - "8002:8000"
+    volumes:
+      - fog_b_data:/data
+    environment:
+      <<: *fog-env
+      FOG_ID: fog-b
+      FOG_BUILDING_ID: B
+
+  fog-c:
+    <<: *fog-common
+    container_name: campuspulse-fog-c
+    ports:
+      - "8003:8000"
+    volumes:
+      - fog_c_data:/data
+    environment:
+      <<: *fog-env
+      FOG_ID: fog-c
+      FOG_BUILDING_ID: C
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile
+    container_name: campuspulse-control-plane
+    depends_on:
+      - mqtt
+      - fog-a
+      - fog-b
+      - fog-c
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mqtt
+      MQTT_PORT: 1883
+      CONTROL_PLANE_HOST: 0.0.0.0
+      CONTROL_PLANE_PORT: 8000
+      CONTROL_PLANE_FOG_URLS: fog-a=http://fog-a:8000,fog-b=http://fog-b:8000,fog-c=http://fog-c:8000
+      FOG_FAILOVER_TIMEOUT: ${FOG_FAILOVER_TIMEOUT:-6.0}
+      API_GATEWAY_URL: ${API_GATEWAY_URL:-}
+      API_KEY: ${API_KEY:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_EC2_METADATA_DISABLED: "true"
+
+volumes:
+  fog_a_data:
+  fog_b_data:
+  fog_c_data:
