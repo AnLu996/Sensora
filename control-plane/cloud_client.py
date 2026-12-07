@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -41,10 +42,28 @@ class CloudProxyClient:
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=timeout_seconds)
         self._session = Session() if self.sign_requests else None
+        self._last_health_check_at: float = 0.0
+        self._last_health_ok: bool = False
 
     @property
     def cloud_enabled(self) -> bool:
         return bool(self.api_gateway_url)
+
+    async def check_cloud_reachable(self, cache_ttl_seconds: float = 15.0) -> bool:
+        """Verifica en vivo que API Gateway + query_handler respondan HTTP 2xx (con caché de 15 s)."""
+        if not self.cloud_enabled:
+            self._last_health_ok = False
+            return False
+
+        now = time.monotonic()
+        if self._last_health_check_at > 0 and (now - self._last_health_check_at) < cache_ttl_seconds:
+            return self._last_health_ok
+
+        url = f"{self.api_gateway_url}/v1/history"
+        resp = await self._request("GET", url, params={"limit": 1})
+        self._last_health_ok = resp is not None and 200 <= resp.status_code < 300
+        self._last_health_check_at = now
+        return self._last_health_ok
 
     async def close(self) -> None:
         if self._owns_client:

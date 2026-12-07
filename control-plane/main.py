@@ -205,10 +205,12 @@ class ControlPlaneService:
         return {"drained": drained, "failovers": len(failover_actions)}
 
     async def get_health(self) -> dict[str, Any]:
+        cloud_verified = await self.cloud.check_cloud_reachable()
         return {
             "status": "ok",
             "mqtt_connected": self.mqtt.is_connected if self.mqtt else False,
             "cloud_mode": "cloud" if self.cloud.cloud_enabled else "local-mock",
+            "cloud_verified": cloud_verified,
             "ws_clients": self.ws_hub.client_count,
             "simulation_paused": self.state.simulation_paused,
             "processing_mode": self.state.processing_mode,

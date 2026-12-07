@@ -17,6 +17,7 @@ def _reading(room_id: str, metric: str, value: float, building_id: str = "A") ->
 
 
 def test_window_aggregator_computes_stats_and_resets():
+    """Verifica que el agregador espera la ventana de 30 s, calcula avg/min/max/count por métrica y se reinicia al vaciar."""
     agg = WindowAggregator("fog-a", window_seconds=30)
 
     agg.add(_reading("A101", "temperature", 20.0), now=0.0)
@@ -45,5 +46,6 @@ def test_window_aggregator_computes_stats_and_resets():
 
 
 def test_window_aggregator_invalid_window():
+    """Comprueba que configurar una ventana de agregación <= 0 lanza `ValueError`."""
     with pytest.raises(ValueError):
         WindowAggregator("fog-a", window_seconds=0)

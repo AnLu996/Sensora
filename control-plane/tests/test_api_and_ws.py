@@ -13,6 +13,7 @@ from shared.schemas.events import FogHeartbeat, SensorReading, RoomControlAck, S
 
 
 def test_control_plane_rest_and_websocket_live_broadcast():
+    """Verifica `/api/health` (incluyendo `cloud_verified`), WebSocket `/ws/events` en vivo y los endpoints REST del Control Plane."""
     svc = ControlPlaneService(api_gateway_url="", enable_mqtt=False)
     app = create_app(svc)
 
@@ -21,6 +22,7 @@ def test_control_plane_rest_and_websocket_live_broadcast():
             "status": "ok",
             "mqtt_connected": False,
             "cloud_mode": "local-mock",
+            "cloud_verified": False,
             "ws_clients": 0,
             "processing_mode": "fog-cloud",
             "simulation_paused": None,
@@ -87,6 +89,7 @@ def test_control_plane_rest_and_websocket_live_broadcast():
 
 
 def test_mqtt_bridge_parses_events_and_ignores_invalid():
+    """Verifica que el puente MQTT parsea eventos válidos con Pydantic y descarta JSON corrupto sin caerse."""
     seen = []
     bridge = ControlPlaneMqttBridge(on_event=seen.append)
 
@@ -105,6 +108,7 @@ def test_mqtt_bridge_parses_events_and_ignores_invalid():
 
 
 def test_room_control_api_validates_and_requires_broker():
+    """Comprueba que las rutas de control de aula devuelven 503 sin broker MQTT y 422 ante valores fuera de rango."""
     svc = ControlPlaneService(api_gateway_url="", enable_mqtt=False)
     with TestClient(create_app(svc)) as client:
         payload = {"building_id": "A", "room_id": "A101", "occupancy": 28, "temperature": 25, "co2": 800}
@@ -114,6 +118,7 @@ def test_room_control_api_validates_and_requires_broker():
 
 
 def test_room_control_api_publishes_typed_command():
+    """Verifica que modificar ambiente o modo manual publica el comando tipado en MQTT y actualiza el estado solo al recibir ACK."""
     class FakeMqtt:
         is_connected = True
         published = []
@@ -152,6 +157,7 @@ def test_room_control_api_publishes_typed_command():
 
 
 def test_sensor_ack_updates_snapshot_only_on_success():
+    """Verifica que un ACK fallido (`success=False`) no altera el estado del sensor y solo un ACK exitoso lo actualiza."""
     store = CampusStateStore()
     common = {"command_id": "cmd-1", "building_id": "A", "room_id": "A101",
               "control": "sensor", "sensor_metric": "co2", "enabled": False}
@@ -162,6 +168,7 @@ def test_sensor_ack_updates_snapshot_only_on_success():
 
 
 def test_simulation_pause_requires_mqtt_and_ack_to_change_effective_state():
+    """Comprueba que pausar la simulación requiere MQTT conectado y solo cambia `simulation_paused` cuando Edge confirma con ACK."""
     class FakeMqtt:
         is_connected = True
         published = []
@@ -192,6 +199,7 @@ def test_simulation_pause_requires_mqtt_and_ack_to_change_effective_state():
 
 @pytest.mark.asyncio
 async def test_cloud_proxy_uses_cloud_when_available_and_falls_back_on_error():
+    """Verifica que `CloudProxyClient` consulta AWS cuando responde 200 y hace fallback seguro a `local-mock` si AWS devuelve 500."""
     store = CampusStateStore()
     local_ev = SensorReading(
         building_id="A",

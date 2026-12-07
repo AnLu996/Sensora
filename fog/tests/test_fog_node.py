@@ -7,6 +7,7 @@ from shared.schemas.events import SensorReading
 
 
 def test_heartbeat_interval_and_failover():
+    """Verifica que `HeartbeatManager` emite latidos cada 2 s y actualiza edificios y `epoch` tras recibir un failover."""
     hb = HeartbeatManager(fog_id="fog-a", building_id="A", interval_seconds=2.0)
 
     first = hb.maybe_emit(active_sensors=16, now=0.0)
@@ -29,6 +30,7 @@ def test_heartbeat_interval_and_failover():
 
 @pytest.mark.asyncio
 async def test_fog_node_end_to_end_local_pipeline(tmp_path):
+    """Prueba E2E local del nodo Fog: recibe lectura >28 °C, dispara anomalía + AC ON, agrega a los 30 s, detecta timeout y guarda en SQLite."""
     node = FogNode(
         fog_id="fog-a",
         building_id="A",
@@ -67,6 +69,7 @@ async def test_fog_node_end_to_end_local_pipeline(tmp_path):
 
 
 def test_fog_http_health_and_metrics(tmp_path):
+    """Verifica que los endpoints HTTP `/health` y `/metrics` del nodo Fog responden 200 con su `fog_id` y edificios asignados."""
     node = FogNode(
         fog_id="fog-a",
         building_id="A",
