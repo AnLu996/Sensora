@@ -1,0 +1,17 @@
+{
+  "run_at": "2026-12-07T09:29:41.145417+00:00",
+  "fog-cloud": {
+    "edge_messages": 2880,
+    "edge_bytes": 1064958,
+    "cloud_requests": 77,
+    "cloud_bytes": 30747
+  },
+  "cloud-only": {
+    "edge_messages": 2880,
+    "edge_bytes": 1067772,
+    "cloud_requests": 5040,
+    "cloud_bytes": 1252104
+  },
+  "reduction_requests_pct": 98.5,
+  "reduction_bytes_pct": 97.5
+}

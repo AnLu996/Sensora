@@ -1,0 +1,9 @@
+{
+  "run_at": "2026-12-07T09:43:15.689939+00:00",
+  "responses_for_duplicate": [
+    202,
+    202
+  ],
+  "records_stored": 1,
+  "invalid_message_status": 400
+}
