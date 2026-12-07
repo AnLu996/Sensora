@@ -225,14 +225,23 @@ select {
 
 .summary-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) 1.5fr;
+  grid-template-columns: 1.55fr repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 20px;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1200px) {
   .summary-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr 1fr;
+  }
+  .summary-row .env-score-card {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 680px) {
+  .summary-row {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -875,5 +884,93 @@ pre.json-box {
 @media (max-width: 1080px) { .shell { grid-template-columns: 75px minmax(0,1fr); }.sidebar-brand div:last-child,.sidebar-caption,.sidebar-link span:not(.nav-icon),.sidebar-footer div { display: none; }.sidebar-link { justify-content: center; }.sidebar-brand { padding-left: 4px; }.analytics-summary,.experiment-summary { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 1180px) { .room-interior { grid-template-columns: 1fr; } }
 @media (max-width: 850px) { .actuator-grid { grid-template-columns: 1fr; } }
-@media (max-width: 750px) { .shell { display: block; }.sidebar { position: static; height: auto; padding: 12px; }.sidebar-brand { padding: 0 0 10px; }.sidebar-nav { display: flex; overflow-x: auto; }.sidebar-link { min-width: 47px; }.sidebar-footer { display: none; }.topbar,.content { padding-left: 16px; padding-right: 16px; }.analytics-grid,.campus-map { grid-template-columns: 1fr; }.campus-map { padding: 17px; }.summary-row { grid-template-columns: repeat(2,minmax(0,1fr)); }.dist-row { grid-template-columns: 105px 1fr 35px; } }
-@media (max-width: 520px) { .sensor-grid, .summary-row { grid-template-columns: 1fr; }.room-detail-header { flex-wrap: wrap; } }
+@media (max-width: 750px) { .shell { display: block; }.sidebar { position: static; height: auto; padding: 12px; }.sidebar-brand { padding: 0 0 10px; }.sidebar-nav { display: flex; overflow-x: auto; }.sidebar-link { min-width: 47px; }.sidebar-footer { display: none; }.topbar,.content { padding-left: 16px; padding-right: 16px; }.analytics-grid,.campus-map { grid-template-columns: 1fr; }.campus-map { padding: 17px; }.dist-row { grid-template-columns: 105px 1fr 35px; } }
+@media (max-width: 520px) { .sensor-grid { grid-template-columns: 1fr; }.room-detail-header { flex-wrap: wrap; } }
+
+/* ── KPI Cards – metric accent ────────────────────────────────────────── */
+.kpi-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
+.kpi-unit { font-size: 0.82rem; font-weight: 500; color: var(--muted); }
+.kpi-trend { font-size: 0.72rem; font-weight: 600; margin-top: 6px; color: var(--muted); }
+.kpi-trend.up { color: #f58a82; }
+.kpi-trend.down { color: #43d7b2; }
+.kpi-trend.flat { color: var(--muted); }
+.kpi-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.kpi-dot.ok { background: #43d7b2; box-shadow: 0 0 7px rgba(67,215,178,.7); }
+.kpi-dot.warn { background: #eab665; box-shadow: 0 0 7px rgba(234,182,101,.7); }
+.kpi-dot.danger { background: #f58a82; box-shadow: 0 0 7px rgba(245,138,130,.7); }
+.kpi--energy { border-top: 3px solid #eab665; }
+.kpi--occupancy { border-top: 3px solid #82abef; }
+.kpi--temp { border-top: 3px solid #f58a82; }
+.kpi--co2 { border-top: 3px solid #b6a2eb; }
+
+/* ── Environment Index Score Card ─────────────────────────────────────── */
+.env-score-card { background: linear-gradient(140deg, #173c38, #122e28); border: 1px solid #2b7a6a; border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 8px 22px rgba(1,8,16,.18); }
+.env-score-eyebrow { font-size: 0.63rem; font-weight: 750; letter-spacing: 0.14em; color: #6ccbb7; }
+.env-score-main { display: flex; align-items: center; gap: 16px; }
+.env-score-gauge { position: relative; width: 94px; height: 94px; flex: none; }
+.env-score-svg { width: 100%; height: 100%; }
+.env-gauge-track { color: #1e4d44; }
+.env-gauge-arc { transition: stroke-dasharray 0.9s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.5s ease; }
+.env-score-gauge .env-score-num { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 1.45rem; font-weight: 800; letter-spacing: -0.04em; color: #43d7b2; }
+.env-score-right { flex: 1; min-width: 0; }
+.env-score-label { font-size: 1.05rem; font-weight: 700; color: #d7f8ef; margin-bottom: 4px; }
+.env-score-rec { font-size: 0.75rem; color: #9ed8cd; line-height: 1.4; }
+.env-score-rooms { font-size: 0.69rem; color: #6a9e96; margin-top: 5px; }
+.env-score-chart { display: flex; flex-direction: column; gap: 6px; }
+.env-chart-label { display: flex; justify-content: space-between; align-items: center; font-size: 0.69rem; color: #7aada5; }
+/* Moderate state */
+.env-score-card.env-moderate { background: linear-gradient(140deg, #3a3022, #282520); border-color: #8c6a3a; }
+.env-score-card.env-moderate .env-score-eyebrow { color: #d4a85a; }
+.env-score-card.env-moderate .env-score-label { color: #f7d99a; }
+.env-score-card.env-moderate .env-score-rec { color: #c8a86a; }
+.env-score-card.env-moderate .env-score-rooms { color: #917855; }
+.env-score-card.env-moderate .env-gauge-track { color: #4a3a22; }
+.env-score-card.env-moderate .env-score-gauge .env-score-num { color: #eab665; }
+.env-score-card.env-moderate .env-chart-label { color: #b08a5a; }
+/* Poor state */
+.env-score-card.env-poor { background: linear-gradient(140deg, #3d252d, #2d1b22); border-color: #8c4652; }
+.env-score-card.env-poor .env-score-eyebrow { color: #cc7070; }
+.env-score-card.env-poor .env-score-label { color: #ffd3d5; }
+.env-score-card.env-poor .env-score-rec { color: #d47a7a; }
+.env-score-card.env-poor .env-score-rooms { color: #8c5555; }
+.env-score-card.env-poor .env-gauge-track { color: #4a2535; }
+.env-score-card.env-poor .env-score-gauge .env-score-num { color: #f58a82; }
+.env-score-card.env-poor .env-chart-label { color: #b07070; }
+
+/* ── Mode Cards (preset selector) ─────────────────────────────────────── */
+.mode-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+.mode-card { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 14px 10px; border: 1px solid #3e6677; border-radius: 11px; background: #1d3949; color: var(--text); cursor: pointer; text-align: center; transition: border-color 0.14s, background 0.14s, box-shadow 0.14s; }
+.mode-card:hover { border-color: #5aabb9; background: #244c5e; }
+.mode-card.active { border-color: #43d7b2; background: #183f38; box-shadow: 0 0 0 1px rgba(67,215,178,.28), 0 0 18px rgba(67,215,178,.1); }
+.mode-card-icon { font-size: 1.35rem; line-height: 1; color: #9edcd1; }
+.mode-card.active .mode-card-icon { color: #43d7b2; }
+.mode-card-name { font-size: 0.84rem; font-weight: 650; display: block; }
+.mode-card-desc { font-size: 0.68rem; color: var(--muted); display: block; }
+.mode-card.active .mode-card-desc { color: #9ed8cd; }
+
+/* ── Actuator Toggle Buttons ──────────────────────────────────────────── */
+.actuator-name { font-size: 0.84rem; display: block; margin: 4px 0 8px; }
+.actuator-toggle-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #3a5a6e; background: #1a3245; color: #c4dde6; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.actuator-toggle-btn:hover:not(:disabled) { border-color: #56a0b2; background: #224055; }
+.actuator-toggle-btn:disabled { opacity: 0.46; cursor: not-allowed; }
+.toggle-label { flex: 1; text-align: left; letter-spacing: 0.04em; }
+.toggle-track { position: relative; width: 40px; height: 22px; border-radius: 11px; background: #304d61; flex: none; transition: background 0.2s ease; }
+.toggle-thumb { position: absolute; top: 4px; left: 4px; width: 14px; height: 14px; border-radius: 50%; background: #5a8296; transition: left 0.2s ease, background 0.2s ease; }
+/* ON states */
+.actuator-toggle-btn.act-on { border-color: #3a9080; color: #d6f7ef; }
+.actuator-toggle-btn.act-on .toggle-track { background: rgba(67,215,178,.35); }
+.actuator-toggle-btn.act-on .toggle-thumb { left: 22px; background: #43d7b2; }
+.actuator-toggle-btn.act-ac { border-color: #3a6080; color: #c5dcf0; }
+.actuator-toggle-btn.act-ac .toggle-track { background: rgba(75,136,187,.35); }
+.actuator-toggle-btn.act-ac .toggle-thumb { background: #4b88bb; }
+.actuator-toggle-btn.act-vent { border-color: #2a7060; color: #c5e8df; }
+.actuator-toggle-btn.act-vent .toggle-track { background: rgba(49,156,134,.35); }
+.actuator-toggle-btn.act-vent .toggle-thumb { background: #319c86; }
+.actuator-toggle-btn.act-light { border-color: #806030; color: #f0d8a0; }
+.actuator-toggle-btn.act-light .toggle-track { background: rgba(207,152,62,.35); }
+.actuator-toggle-btn.act-light .toggle-thumb { background: #cf983e; }
+
+/* ── btn-primary (base definition was missing) ─────────────────────────── */
+.btn-primary { padding: 9px 18px; border-radius: 9px; border: 1px solid var(--accent); background: var(--accent); color: #071d19; font-weight: 700; font-size: 0.85rem; cursor: pointer; transition: background 0.14s, box-shadow 0.14s; }
+.btn-primary:hover:not(:disabled) { background: #4ab49f; box-shadow: 0 0 0 3px rgba(67,215,178,.25); }
+.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }

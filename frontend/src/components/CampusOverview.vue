@@ -60,9 +60,9 @@ const activeDevice = ref('temperature')
 const draft = ref({ occupancy: 0, temperature: 23, co2: 550 })
 const draftEdited = ref(false)
 const presets = [
-  { label: 'Aula vacía', occupancy: 0, temperature: 22, co2: 420 },
-  { label: 'Clase normal', occupancy: 24, temperature: 24, co2: 750 },
-  { label: 'Alta ocupación', occupancy: 40, temperature: 29, co2: 1400 },
+  { label: 'Vacía', icon: '◯', desc: '0 personas · 22 °C', occupancy: 0, temperature: 22, co2: 420 },
+  { label: 'Clase', icon: '◎', desc: '24 personas · 24 °C', occupancy: 24, temperature: 24, co2: 750 },
+  { label: 'Llena', icon: '●', desc: '40 personas · 29 °C', occupancy: 40, temperature: 29, co2: 1400 },
 ]
 
 function choosePreset(preset: typeof presets[number]) {
@@ -134,6 +134,66 @@ function freshAverage(metric: string): number | null {
 }
 const maxCapacity = computed(() => props.campus.room_count * 40)
 
+const envScore = computed<number | null>(() => {
+  if (!freshRoomCount.value) return null
+  let score = 100
+  const temp = freshAverage('temperature')
+  const co2 = freshAverage('co2')
+  if (temp !== null) {
+    if (temp > 30) score -= 25
+    else if (temp > 28) score -= 15
+    else if (temp < 18) score -= 8
+  }
+  if (co2 !== null) {
+    if (co2 > 1200) score -= 30
+    else if (co2 > 1000) score -= 20
+    else if (co2 > 800) score -= 10
+  }
+  return Math.max(0, Math.round(score))
+})
+
+const envLabel = computed(() => {
+  const s = envScore.value
+  if (s === null) return 'Sin datos'
+  if (s >= 85) return 'Óptimo'
+  if (s >= 70) return 'Bueno'
+  if (s >= 50) return 'Mejorable'
+  if (s >= 30) return 'Atención'
+  return 'Crítico'
+})
+
+const envClass = computed(() => {
+  const s = envScore.value
+  if (s === null) return ''
+  if (s >= 70) return 'env-optimal'
+  if (s >= 50) return 'env-moderate'
+  return 'env-poor'
+})
+
+const envRecommendation = computed(() => {
+  const temp = freshAverage('temperature')
+  const co2 = freshAverage('co2')
+  if (!freshRoomCount.value) return 'Sin lecturas disponibles'
+  if (co2 !== null && co2 > 1200) return 'Ventilar urgentemente'
+  if (co2 !== null && co2 > 1000) return 'Activar ventilación'
+  if (temp !== null && temp > 30) return 'Activar climatización'
+  if (temp !== null && temp > 28) return 'Reducir temperatura'
+  if (co2 !== null && co2 > 800) return 'Ventilar pronto'
+  return 'Condiciones óptimas'
+})
+
+function kpiTrend(key: 'energyW' | 'occupancy' | 'avgTemp' | 'avgCo2'): 'up' | 'down' | 'flat' {
+  if (props.campusHistory.length < 4) return 'flat'
+  const slice = props.campusHistory.slice(-8)
+  const values = slice.map((p) => p[key]).filter((v): v is number => typeof v === 'number')
+  if (values.length < 2) return 'flat'
+  const first = values[0]!
+  const last = values[values.length - 1]!
+  if (last > first * 1.04) return 'up'
+  if (last < first * 0.96) return 'down'
+  return 'flat'
+}
+
 const visibleBuildings = computed(() => {
   if (selectedBuilding.value === 'ALL') return displayBuildings.value
   return displayBuildings.value.filter((b) => b.building_id === selectedBuilding.value)
@@ -197,44 +257,84 @@ async function handleToggle(
 <template>
   <div>
     <div class="page-heading"><div><p class="eyebrow">CAMPUS VIRTUAL</p><h2>Edificios y aulas</h2><p>Selecciona un edificio y abre un aula para ver sus sensores y actuadores.</p></div><span class="pill" :class="freshRoomCount ? 'ok' : 'warn'">{{ freshRoomCount }} de 12 aulas con lecturas vigentes</span></div>
-    <!-- Top Summary KPIs + Live Energy Curve -->
+    <!-- Top Summary KPIs + Environment Index -->
     <div class="summary-row">
-      <div class="kpi-card">
-        <div class="kpi-label">Demanda total</div>
-        <div class="kpi-value">{{ freshTotal('energy')?.toFixed(0) ?? '—' }} W</div>
-        <div class="kpi-sub">{{ campus.building_count }} edificios · {{ campus.room_count }} aulas con telemetría</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label">Ocupación</div>
-        <div class="kpi-value">{{ freshTotal('occupancy') ?? '—' }}</div>
-        <div class="kpi-sub">{{ campus.room_count ? `de ${maxCapacity} plazas` : 'sin aulas observadas' }}</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label">Temp media</div>
-        <div class="kpi-value">{{ freshAverage('temperature')?.toFixed(1) ?? '—' }} °C</div>
-        <div class="kpi-sub">Umbral Fog: 28 °C</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label">CO₂ medio</div>
-        <div class="kpi-value">{{ freshAverage('co2')?.toFixed(0) ?? '—' }}</div>
-        <div class="kpi-sub">ppm · Umbral 1000 ppm</div>
-      </div>
-
-      <div class="chart-card">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
-          <span class="kpi-label">Tendencia energética</span>
-          <span class="pill info">{{ campusHistory.length }} muestras</span>
+      <!-- Environment Index Score Card -->
+      <div class="env-score-card" :class="envClass">
+        <div class="env-score-eyebrow">ÍNDICE AMBIENTAL · CAMPUS</div>
+        <div class="env-score-main">
+          <div class="env-score-gauge">
+            <svg viewBox="0 0 80 80" class="env-score-svg" aria-hidden="true">
+              <circle cx="40" cy="40" r="34" fill="none" stroke="currentColor" stroke-width="6" class="env-gauge-track" />
+              <circle cx="40" cy="40" r="34" fill="none"
+                :stroke="envScore === null ? 'transparent' : envScore >= 70 ? '#43d7b2' : envScore >= 50 ? '#eab665' : '#f58a82'"
+                stroke-width="6"
+                stroke-linecap="round"
+                :stroke-dasharray="envScore !== null ? `${(envScore / 100) * 213.6} 213.6` : '0 213.6'"
+                transform="rotate(-90 40 40)"
+                class="env-gauge-arc"
+              />
+            </svg>
+            <div class="env-score-num">{{ envScore ?? '—' }}</div>
+          </div>
+          <div class="env-score-right">
+            <div class="env-score-label">{{ envLabel }}</div>
+            <div class="env-score-rec">{{ envRecommendation }}</div>
+            <div class="env-score-rooms">{{ freshRoomCount }} / {{ campus.room_count || 12 }} aulas con telemetría</div>
+          </div>
         </div>
-        <SparklineChart v-if="energySeries.length"
-          :values="energySeries"
-          color="#2563eb"
-          :height="54"
-          :width="280"
-        />
-        <span v-else class="helper-text">Sin muestras todavía</span>
+        <div class="env-score-chart">
+          <div class="env-chart-label">
+            <span>Tendencia energética</span>
+            <span class="pill info">{{ campusHistory.length }} pts</span>
+          </div>
+          <SparklineChart v-if="energySeries.length"
+            :values="energySeries"
+            :color="envScore !== null && envScore >= 70 ? '#43d7b2' : '#eab665'"
+            :height="38"
+          />
+          <span v-else class="helper-text">Sin muestras todavía</span>
+        </div>
+      </div>
+
+      <!-- KPI: Demand -->
+      <div class="kpi-card kpi--energy">
+        <div class="kpi-top">
+          <div class="kpi-label">Demanda total</div>
+          <span class="kpi-dot" :class="(freshTotal('energy') ?? 0) > 8000 ? 'warn' : freshRoomCount ? 'ok' : ''"></span>
+        </div>
+        <div class="kpi-value">{{ freshTotal('energy')?.toFixed(0) ?? '—' }}<span class="kpi-unit"> W</span></div>
+        <div class="kpi-trend" :class="kpiTrend('energyW')">{{ kpiTrend('energyW') === 'up' ? '↑' : kpiTrend('energyW') === 'down' ? '↓' : '→' }} {{ campus.building_count }} edificios</div>
+      </div>
+
+      <!-- KPI: Occupancy -->
+      <div class="kpi-card kpi--occupancy">
+        <div class="kpi-top">
+          <div class="kpi-label">Ocupación</div>
+          <span class="kpi-dot" :class="(freshTotal('occupancy') ?? 0) / maxCapacity > 0.85 ? 'warn' : freshRoomCount ? 'ok' : ''"></span>
+        </div>
+        <div class="kpi-value">{{ freshTotal('occupancy') ?? '—' }}<span class="kpi-unit"> / {{ maxCapacity }}</span></div>
+        <div class="kpi-trend" :class="kpiTrend('occupancy')">{{ kpiTrend('occupancy') === 'up' ? '↑' : kpiTrend('occupancy') === 'down' ? '↓' : '→' }} plazas totales</div>
+      </div>
+
+      <!-- KPI: Temperature -->
+      <div class="kpi-card kpi--temp">
+        <div class="kpi-top">
+          <div class="kpi-label">Temp media</div>
+          <span class="kpi-dot" :class="(freshAverage('temperature') ?? 0) > 30 ? 'danger' : (freshAverage('temperature') ?? 0) > 28 ? 'warn' : freshRoomCount ? 'ok' : ''"></span>
+        </div>
+        <div class="kpi-value">{{ freshAverage('temperature')?.toFixed(1) ?? '—' }}<span class="kpi-unit"> °C</span></div>
+        <div class="kpi-trend" :class="kpiTrend('avgTemp')">{{ kpiTrend('avgTemp') === 'up' ? '↑' : kpiTrend('avgTemp') === 'down' ? '↓' : '→' }} Umbral 28 °C</div>
+      </div>
+
+      <!-- KPI: CO₂ -->
+      <div class="kpi-card kpi--co2">
+        <div class="kpi-top">
+          <div class="kpi-label">CO₂ medio</div>
+          <span class="kpi-dot" :class="(freshAverage('co2') ?? 0) > 1200 ? 'danger' : (freshAverage('co2') ?? 0) > 1000 ? 'warn' : freshRoomCount ? 'ok' : ''"></span>
+        </div>
+        <div class="kpi-value">{{ freshAverage('co2')?.toFixed(0) ?? '—' }}<span class="kpi-unit"> ppm</span></div>
+        <div class="kpi-trend" :class="kpiTrend('avgCo2')">{{ kpiTrend('avgCo2') === 'up' ? '↑' : kpiTrend('avgCo2') === 'down' ? '↓' : '→' }} Umbral 1000 ppm</div>
       </div>
     </div>
 
@@ -314,9 +414,31 @@ async function handleToggle(
           <p v-if="controlFeedback[`${roomDetails.room_id}-mode`]" class="helper-text" role="status">{{ controlFeedback[`${roomDetails.room_id}-mode`] }}</p>
           <div class="actuator-grid">
             <div v-for="actuator in actuators" :key="actuator.type" class="actuator-card">
-              <div class="device-top"><span class="device-icon">{{ actuator.icon }}</span><span class="device-status" :class="{ live: isObserved(roomDetails) }">{{ !isObserved(roomDetails) ? 'Sin confirmar' : pendingCommands[`${roomDetails.room_id}-${actuator.type}`] ? 'Orden pendiente' : roomDetails.actuators[actuator.type] ? 'Encendido' : 'Apagado' }}</span></div>
-              <strong>{{ actuator.label }}</strong>
-              <button type="button" class="btn-secondary actuator-control" :disabled="!isFresh(roomDetails) || !mqttConnected || busyKey === `${roomDetails.room_id}-${actuator.type}` || Boolean(pendingCommands[`${roomDetails.room_id}-${actuator.type}`])" @click="handleToggle(roomDetails.building_id, roomDetails.room_id, actuator.type, Boolean(roomDetails.actuators[actuator.type]))">{{ !mqttConnected ? 'MQTT sin conexión' : !isObserved(roomDetails) ? 'Esperando Edge' : !isFresh(roomDetails) ? 'Estado desactualizado' : roomDetails.actuators[actuator.type] ? 'Apagar' : 'Encender' }}</button>
+              <div class="device-top">
+                <span class="device-icon">{{ actuator.icon }}</span>
+                <span class="device-status" :class="{ live: isObserved(roomDetails) && Boolean(roomDetails.actuators[actuator.type]) }">
+                  {{ !isObserved(roomDetails) ? 'Sin confirmar' : pendingCommands[`${roomDetails.room_id}-${actuator.type}`] ? 'Pendiente…' : roomDetails.actuators[actuator.type] ? 'Encendido' : 'Apagado' }}
+                </span>
+              </div>
+              <strong class="actuator-name">{{ actuator.label }}</strong>
+              <button
+                type="button"
+                class="actuator-toggle-btn"
+                :class="{
+                  'act-on': Boolean(roomDetails.actuators[actuator.type]),
+                  'act-ac': actuator.type === 'ac' && Boolean(roomDetails.actuators[actuator.type]),
+                  'act-vent': actuator.type === 'ventilation' && Boolean(roomDetails.actuators[actuator.type]),
+                  'act-light': actuator.type === 'lighting' && Boolean(roomDetails.actuators[actuator.type]),
+                }"
+                :disabled="!isFresh(roomDetails) || !mqttConnected || busyKey === `${roomDetails.room_id}-${actuator.type}` || Boolean(pendingCommands[`${roomDetails.room_id}-${actuator.type}`])"
+                :title="!mqttConnected ? 'MQTT sin conexión' : !isFresh(roomDetails) ? 'Estado desactualizado' : ''"
+                @click="handleToggle(roomDetails.building_id, roomDetails.room_id, actuator.type, Boolean(roomDetails.actuators[actuator.type]))"
+              >
+                <span class="toggle-label">{{ roomDetails.actuators[actuator.type] ? 'ON' : 'OFF' }}</span>
+                <span class="toggle-track" aria-hidden="true">
+                  <span class="toggle-thumb"></span>
+                </span>
+              </button>
               <p v-if="commandFeedback[`${roomDetails.room_id}-${actuator.type}`]" class="helper-text" role="status">{{ commandFeedback[`${roomDetails.room_id}-${actuator.type}`] }}</p>
             </div>
           </div>
@@ -324,7 +446,15 @@ async function handleToggle(
       </div>
       <div class="room-input-panel">
         <div class="room-input-heading"><div><p class="eyebrow">SIMULADOR EDGE</p><h3>Entradas del aula</h3><p>Modifica el ambiente inicial. Edge continuará la simulación desde estos valores.</p></div><span class="pill" :class="mqttConnected ? 'ok' : 'warn'">{{ mqttConnected ? 'MQTT conectado' : 'MQTT desconectado' }}</span></div>
-        <div class="preset-row"><button v-for="preset in presets" :key="preset.label" type="button" class="preset-button" @click="choosePreset(preset)">{{ preset.label }}</button></div>
+        <div class="mode-cards">
+          <button v-for="preset in presets" :key="preset.label" type="button" class="mode-card"
+            :class="{ active: draft.occupancy === preset.occupancy && draft.temperature === preset.temperature && draft.co2 === preset.co2 }"
+            @click="choosePreset(preset)">
+            <span class="mode-card-icon">{{ preset.icon }}</span>
+            <strong class="mode-card-name">{{ preset.label }}</strong>
+            <small class="mode-card-desc">{{ preset.desc }}</small>
+          </button>
+        </div>
         <div class="input-controls">
           <label class="room-input"><span>Ocupación <small>personas / 40</small></span><input v-model.number="draft.occupancy" type="range" min="0" max="40" step="1" @input="draftEdited = true"><input v-model.number="draft.occupancy" type="number" min="0" max="40" step="1" aria-label="Ocupación en personas" @input="draftEdited = true"></label>
           <label class="room-input"><span>Temperatura <small>°C</small></span><input v-model.number="draft.temperature" type="range" min="10" max="45" step="0.5" @input="draftEdited = true"><input v-model.number="draft.temperature" type="number" min="10" max="45" step="0.5" aria-label="Temperatura en grados Celsius" @input="draftEdited = true"></label>
