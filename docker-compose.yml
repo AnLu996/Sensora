@@ -15,6 +15,8 @@ x-fog-common: &fog-common
     FOG_OUTBOX_PATH: /data/fog_outbox.db
     API_GATEWAY_URL: ${API_GATEWAY_URL:-}
     AWS_REGION: ${AWS_REGION:-us-east-1}
+    # Sin esto, buscar credenciales inexistentes congela el proceso 2 s en cada envío.
+    AWS_EC2_METADATA_DISABLED: "true"
 
 services:
   mqtt:
@@ -85,6 +87,7 @@ services:
       FOG_FAILOVER_TIMEOUT: ${FOG_FAILOVER_TIMEOUT:-6.0}
       API_GATEWAY_URL: ${API_GATEWAY_URL:-}
       AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_EC2_METADATA_DISABLED: "true"
 
 volumes:
   fog_a_data:

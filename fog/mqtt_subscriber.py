@@ -107,6 +107,12 @@ class MqttSubscriber:
         if self._connected:
             self._client.subscribe(MqttTopics.building_subscribe(building_id), qos=1)
 
+    def unsubscribe_building(self, building_id: str) -> None:
+        if building_id in self.buildings:
+            self.buildings.remove(building_id)
+        if self._connected:
+            self._client.unsubscribe(MqttTopics.building_subscribe(building_id))
+
     def publish_event(self, topic: str, event: BaseEvent, qos: int = 1) -> bool:
         if not self._connected:
             logger.debug("MQTT not connected — skipping publish on %s", topic)

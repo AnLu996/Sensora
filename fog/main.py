@@ -11,13 +11,14 @@ import uvicorn
 from fastapi import FastAPI
 
 from fog.aggregator import WindowAggregator
-from fog.forwarder import CloudForwarder
+from fog.cloud_only import CloudOnlyRelay
+from fog.forwarder import CloudForwarder, FlushResult
 from fog.heartbeat import HeartbeatManager
 from fog.mqtt_subscriber import MqttSubscriber
 from fog.outbox import SqliteOutbox
 from fog.rules_engine import RuleConfig, RulesEngine
 from shared.config import settings
-from shared.schemas.events import ActuatorCommand, BaseEvent, SensorReading
+from shared.schemas.events import ActuatorCommand, BaseEvent, Mode, SensorReading
 from shared.schemas.mqtt_topics import MqttTopics
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,12 @@ class FogNode:
             aws_region=settings.aws_region,
         )
 
+        self.cloud_only = CloudOnlyRelay(
+            fog_id=self.fog_id,
+            api_gateway_url=self.forwarder.api_gateway_url,
+            publish_command=self._publish_command,
+        )
+
         self._loop: asyncio.AbstractEventLoop | None = None
         self._queue: asyncio.Queue[SensorReading] = asyncio.Queue()
         self.subscriber: MqttSubscriber | None = None
@@ -80,6 +87,7 @@ class FogNode:
                 on_reading=self._enqueue_from_mqtt,
                 on_fog_command=self._handle_fog_command,
             )
+        self._release_requests: list[str] = []
 
         self.readings_processed = 0
         self.commands_emitted = 0
@@ -99,6 +107,7 @@ class FogNode:
         for agg in self.aggregator.flush_all():
             await self.outbox.enqueue(agg)
             self.aggregates_emitted += 1
+        await self.cloud_only.close()
         await self.forwarder.close()
         await self.outbox.close()
 
@@ -107,6 +116,13 @@ class FogNode:
             self._loop.call_soon_threadsafe(self._queue.put_nowait, reading)
 
     def _handle_fog_command(self, payload: dict) -> None:
+        if payload.get("action") == "release_building":
+            target = str(payload.get("building_id", "")).strip()
+            self.heartbeat.release(target)
+            if self.subscriber is not None:
+                self.subscriber.unsubscribe_building(target)
+            logger.info("Fog %s released building %s", self.fog_id, target)
+            return
         if payload.get("action") == "assign_building":
             target = str(payload.get("building_id", "")).strip()
             new_epoch = int(payload.get("epoch", self.heartbeat.epoch + 1))
@@ -129,6 +145,9 @@ class FogNode:
     ) -> list[BaseEvent]:
         """Process one reading through rules + aggregator and persist cloud events."""
         self.readings_processed += 1
+        if reading.mode == Mode.CLOUD_ONLY and self.cloud_only.enabled:
+            self.cloud_only.submit(reading)
+            return []
         self.aggregator.add(reading, now=now)
         emitted = self.rules.evaluate(reading, now=now)
 
@@ -144,7 +163,7 @@ class FogNode:
 
         return emitted
 
-    async def tick(self, now: float | None = None) -> dict[str, int]:
+    async def tick(self, now: float | None = None, flush: bool = True) -> dict[str, int]:
         """Run periodic timeout checks, window flushes, heartbeat, and cloud forwarder."""
         drained = 0
         while not self._queue.empty():
@@ -171,7 +190,7 @@ class FogNode:
         if hb is not None and self.subscriber is not None:
             self.subscriber.publish_event(MqttTopics.fog_heartbeat(self.fog_id), hb, qos=1)
 
-        flush_res = await self.forwarder.flush_once(now=now)
+        flush_res = await self.forwarder.flush_once(now=now) if flush else FlushResult()
         return {
             "drained": drained,
             "timeouts": len(timeouts),
@@ -198,6 +217,8 @@ class FogNode:
             "aggregates_emitted": self.aggregates_emitted,
             "anomalies_emitted": self.anomalies_emitted,
             "outbox_pending": await self.outbox.pending_count(),
+            "cloud_requests": self.forwarder.requests + self.cloud_only.requests,
+            "cloud_bytes": self.forwarder.bytes_sent + self.cloud_only.bytes_sent,
         }
 
 
@@ -210,12 +231,21 @@ def create_app(node: FogNode) -> FastAPI:
         async def _loop() -> None:
             while not stop_event.is_set():
                 try:
-                    await node.tick()
+                    await node.tick(flush=False)
                 except Exception as exc:
                     logger.exception("Fog tick error: %s", exc)
+                await asyncio.sleep(0.02)
+
+        # El envío a la nube va aparte: si AWS tarda o cae, las reglas locales siguen.
+        async def _forward() -> None:
+            while not stop_event.is_set():
+                try:
+                    await node.forwarder.flush_once()
+                except Exception as exc:
+                    logger.exception("Fog forwarder error: %s", exc)
                 await asyncio.sleep(0.25)
 
-        task = asyncio.create_task(_loop())
+        task = asyncio.gather(_loop(), _forward())
         try:
             yield
         finally:

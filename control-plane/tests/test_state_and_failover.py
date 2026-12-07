@@ -107,3 +107,22 @@ def test_fog_coordinator_failover_and_recovery():
     assert nodes["fog-a"]["buildings"] == []
     assert set(nodes["fog-b"]["buildings"]) == {"B", "A"}
     assert len(arch["recent_failovers"]) == 1
+
+
+def test_primary_recovers_its_building_after_failover():
+    coordinator = FogCoordinator(failover_timeout=6.0)
+
+    def beat(fog_id, buildings, now):
+        coordinator.record_heartbeat(
+            FogHeartbeat(fog_id=fog_id, building_id=buildings, active_sensors=16, epoch=0), now=now)
+
+    beat("fog-a", "A", 0.0)
+    beat("fog-b", "B", 0.0)
+    beat("fog-b", "B", 7.0)
+    assert len(coordinator.check_failovers(now=7.0)) == 1
+
+    beat("fog-a", "A", 8.0)
+    beat("fog-b", "B,A", 8.1)  # heartbeat atrasado del respaldo
+    nodes = {n["fog_id"]: n["buildings"] for n in coordinator.get_architecture_snapshot()["nodes"]}
+    assert nodes["fog-a"] == ["A"] and nodes["fog-b"] == ["B"]
+    assert [(f, p["action"]) for f, p in coordinator.pop_releases()] == [("fog-b", "release_building")]

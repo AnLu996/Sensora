@@ -33,6 +33,10 @@ class HeartbeatManager:
         if new_building_id and new_building_id not in self.buildings:
             self.buildings.append(new_building_id)
 
+    def release(self, building_id: str) -> None:
+        if building_id in self.buildings:
+            self.buildings.remove(building_id)
+
     def build_heartbeat(self, active_sensors: int, status: str = "ok") -> FogHeartbeat:
         return FogHeartbeat(
             fog_id=self.fog_id,

@@ -186,6 +186,10 @@ class ControlPlaneService:
             await self.handle_event(event, now=now)
             drained += 1
 
+        for fog_id, payload in self.coordinator.pop_releases():
+            if self.mqtt is not None:
+                self.mqtt.publish_json(MqttTopics.fog_command(fog_id), payload)
+
         failover_actions = self.coordinator.check_failovers(now=now)
         for backup_fog_id, failover_event, cmd_payload in failover_actions:
             if self.mqtt is not None:

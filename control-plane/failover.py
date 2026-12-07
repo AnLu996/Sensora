@@ -51,6 +51,8 @@ class FogCoordinator:
             for fog_id, buildings in topology.items()
         }
         self._failovers: deque[dict[str, Any]] = deque(maxlen=50)
+        self._primaries = {fog_id: list(buildings) for fog_id, buildings in topology.items()}
+        self._releases: list[tuple[str, dict[str, Any]]] = []
 
     def record_heartbeat(
         self,
@@ -64,8 +66,10 @@ class FogCoordinator:
             node = FogNodeState(fog_id=hb.fog_id, buildings=buildings)
             self._nodes[hb.fog_id] = node
         elif buildings:
+            if node.status == "failed":
+                self._restore_primary(node)
             for b in buildings:
-                if b not in node.buildings:
+                if b not in node.buildings and not self._owned_by_online_primary(b, hb.fog_id):
                     node.buildings.append(b)
 
         node.status = "online"
@@ -75,6 +79,32 @@ class FogCoordinator:
         node.last_heartbeat_at = ts
         node.last_heartbeat_iso = hb.timestamp.isoformat()
         return node
+
+    def _restore_primary(self, node: FogNodeState) -> None:
+        """El nodo primario volvió: recupera sus edificios y los respaldos los sueltan."""
+        for building_id in self._primaries.get(node.fog_id, []):
+            self.epoch += 1
+            for other in self._nodes.values():
+                if other is not node and building_id in other.buildings:
+                    other.buildings.remove(building_id)
+                    self._releases.append((other.fog_id, {
+                        "action": "release_building",
+                        "building_id": building_id,
+                        "epoch": self.epoch,
+                    }))
+            if building_id not in node.buildings:
+                node.buildings.append(building_id)
+
+    def _owned_by_online_primary(self, building_id: str, fog_id: str) -> bool:
+        """Evita que un heartbeat atrasado del respaldo vuelva a reclamar el edificio."""
+        return any(
+            other != fog_id and building_id in owned and self._nodes[other].status == "online"
+            for other, owned in self._primaries.items()
+        )
+
+    def pop_releases(self) -> list[tuple[str, dict[str, Any]]]:
+        releases, self._releases = self._releases, []
+        return releases
 
     def update_remote_metrics(self, fog_id: str, metrics: dict[str, Any]) -> None:
         node = self._nodes.get(fog_id)

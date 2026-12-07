@@ -44,6 +44,8 @@ class CloudForwarder:
         else:
             self.sign_requests = sign_requests
 
+        self.requests = 0
+        self.bytes_sent = 0
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=timeout_seconds)
         self._session = Session() if self.sign_requests else None
@@ -86,6 +88,8 @@ class CloudForwarder:
             if signed_headers is not None:
                 headers = signed_headers
 
+        self.requests += 1
+        self.bytes_sent += len(record.payload.encode())
         try:
             response = await self._client.post(
                 url,
