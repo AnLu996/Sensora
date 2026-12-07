@@ -46,6 +46,7 @@ logs/
 # ML large artifacts
 ml/artifacts/*.pkl
 ml/artifacts/*.joblib
+ml/artifacts/dataset.csv
 
 # AWS
 .aws/credentials

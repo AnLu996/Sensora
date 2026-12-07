@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -224,3 +225,41 @@ async def test_cloud_proxy_uses_cloud_when_available_and_falls_back_on_error():
 
     await client_ok.aclose()
     await proxy.close()
+
+
+@pytest.mark.asyncio
+async def test_prediction_sends_live_building_features():
+    store = CampusStateStore()
+    for metric, value, unit in (("temperature", 23.0, "C"), ("occupancy", 12, "people"), ("energy", 250.0, "W")):
+        store.apply_event(SensorReading(
+            building_id="A", room_id="A101", sensor_id=f"A101-{metric}",
+            metric=metric, value=value, unit=unit, fog_id="fog-a",
+        ))
+    sent = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.update(json.loads(request.content)["features"])
+        return httpx.Response(200, json={"predicted_energy_w": 260.0})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    proxy = CloudProxyClient(state_store=store, api_gateway_url="http://mock-cloud.local",
+                             sign_requests=False, client=client)
+    res = await proxy.predict_energy("A", {"occupancy": 40})
+    assert res["source"] == "cloud"
+    assert {"hour_sin", "hour_cos", "is_weekend"} <= set(sent)
+    assert {k: sent[k] for k in ("occupancy", "temperature", "energy_w", "lighting_active_ratio")} == {
+        "occupancy": 40, "temperature": 23.0, "energy_w": 250.0, "lighting_active_ratio": 1}
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_history_accepts_wrapped_cloud_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"count": 1, "items": [{"event_id": "c1", "event_type": "anomaly_detected"}]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    proxy = CloudProxyClient(state_store=CampusStateStore(), api_gateway_url="http://mock-cloud.local",
+                             sign_requests=False, client=client)
+    res = await proxy.query_history(event_type="anomaly_detected")
+    assert res == {"source": "cloud", "items": [{"event_id": "c1", "event_type": "anomaly_detected"}]}
+    await client.aclose()

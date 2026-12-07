@@ -1,0 +1,28 @@
+{
+  "version": "ridge-1.1",
+  "horizon_minutes": 5,
+  "intercept": 2007.342320454572,
+  "coefficients": {
+    "hour_sin": 3.711466300493612,
+    "hour_cos": -38.40757005954606,
+    "is_weekend": -36.84691775772883,
+    "occupancy": 12.825936580638938,
+    "temperature": -81.91621237701516,
+    "energy_w": 0.14238638394253247,
+    "ac_active_ratio": -323.19538216966157,
+    "ventilation_active_ratio": -56.569303176462824,
+    "lighting_active_ratio": 74.40123692156743
+  },
+  "metrics": {
+    "mae": 133.31,
+    "rmse": 199.95,
+    "r2": 0.8237
+  },
+  "baseline_metrics": {
+    "mae": 144.91,
+    "rmse": 248.98,
+    "r2": 0.7267
+  },
+  "train_rows": 59070,
+  "test_rows": 14850
+}

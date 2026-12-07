@@ -9,6 +9,8 @@ from botocore.awsrequest import AWSRequest
 from botocore.session import Session
 from state import CampusStateStore
 
+from shared.time_features import current_time_features
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,7 +63,9 @@ class CloudProxyClient:
             url = f"{self.api_gateway_url}/v1/history"
             resp = await self._request("GET", url, params=params)
             if resp is not None and 200 <= resp.status_code < 300:
-                items = resp.json()
+                payload = resp.json()
+                # The deployed API wraps results as {"items": [...]}; accept a bare list too.
+                items = payload.get("items", []) if isinstance(payload, dict) else payload
                 if event_type:
                     items = [i for i in items if i.get("event_type") == event_type]
                 if trace_id:
@@ -93,7 +97,8 @@ class CloudProxyClient:
         building_id: str,
         features: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        feat = dict(features or {})
+        # Live building state, with any values sent by the caller taking precedence.
+        feat = {**self._live_features(building_id), **(features or {})}
         if self.cloud_enabled:
             url = f"{self.api_gateway_url}/v1/predictions"
             resp = await self._request(
@@ -125,6 +130,28 @@ class CloudProxyClient:
             "predicted_energy_w": round(baseline, 2),
             "model_version": "local-baseline-v0",
             "features_used": list(feat.keys()),
+        }
+
+    def _live_features(self, building_id: str) -> dict[str, Any]:
+        """Model inputs (see ml/generate_dataset.py) taken from the live snapshot."""
+        snapshot = self.state_store.get_campus_snapshot()
+        building = next(
+            (b for b in snapshot["buildings"] if b["building_id"] == building_id),
+            None,
+        )
+        if building is None or building["avg_temperature"] is None:
+            return {}
+        return {
+            **current_time_features(),
+            "co2": building["avg_co2"] or 0.0,
+            "occupancy": building["total_occupancy"],
+            "temperature": building["avg_temperature"],
+            "energy_w": building["total_energy_w"],
+            **{
+                f"{kind}_active_ratio": sum(r["actuators"].get(kind, False) for r in building["rooms"])
+                / len(building["rooms"])
+                for kind in ("ac", "ventilation", "lighting")
+            },
         }
 
     async def fetch_fog_metrics(self) -> dict[str, dict[str, Any]]:

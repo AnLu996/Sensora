@@ -139,6 +139,12 @@ export interface EventsQueryResponse {
   items: CampusEvent[]
 }
 
+export interface ModelMetrics {
+  mae: number
+  rmse: number
+  r2: number
+}
+
 export interface PredictionResponse {
   source: CloudMode
   building_id: string
@@ -146,4 +152,6 @@ export interface PredictionResponse {
   predicted_energy_w: number
   model_version: string
   features_used: string[]
+  metrics?: ModelMetrics
+  baseline_metrics?: ModelMetrics
 }

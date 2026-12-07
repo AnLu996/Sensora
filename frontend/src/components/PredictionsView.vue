@@ -6,7 +6,7 @@ import type { CampusSnapshot, PredictionResponse } from '@/types/campus'
 
 const props = defineProps<{ campus: CampusSnapshot }>()
 const buildingId = ref('A')
-const occupancy = ref(18)
+const occupancy = ref<number | ''>('')
 const prediction = ref<PredictionResponse | null>(null)
 const pending = ref(false)
 const error = ref('')
@@ -17,7 +17,7 @@ async function predict() {
   error.value = ''
   prediction.value = null
   try {
-    prediction.value = await requestPrediction(buildingId.value, { occupancy: occupancy.value })
+    prediction.value = await requestPrediction(buildingId.value, occupancy.value === '' ? {} : { occupancy: occupancy.value })
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'No se pudo consultar la predicción'
   } finally {
@@ -32,11 +32,11 @@ async function predict() {
     <div class="two-col">
       <section class="card">
         <h3 class="section-title">Parámetros</h3>
-        <div class="form-stack"><label>Edificio<select v-model="buildingId" class="select"><option v-for="id in ['A', 'B', 'C']" :key="id" :value="id">Edificio {{ id }}</option></select></label><label>Ocupación prevista<input v-model.number="occupancy" class="input" type="number" min="0" max="200" /></label><button class="btn" type="button" :disabled="pending || occupancy < 0 || occupancy > 200" @click="predict">{{ pending ? 'Consultando…' : 'Calcular predicción' }}</button></div>
+        <div class="form-stack"><label>Edificio<select v-model="buildingId" class="select"><option v-for="id in ['A', 'B', 'C']" :key="id" :value="id">Edificio {{ id }}</option></select></label><label>Ocupación (vacío = la actual)<input v-model.number="occupancy" class="input" type="number" min="0" max="160" /></label><button class="btn" type="button" :disabled="pending || (occupancy !== '' && (occupancy < 0 || occupancy > 160))" @click="predict">{{ pending ? 'Consultando…' : 'Calcular predicción' }}</button></div>
         <p class="helper-text">Potencia observada en {{ buildingId }}: {{ currentPower === null ? 'sin lecturas' : `${currentPower.toFixed(1)} W` }}.</p>
       </section>
       <section class="card"><h3 class="section-title">Resultado</h3><p v-if="error" class="inline-error" role="alert">{{ error }}</p><div v-else-if="prediction" class="prediction-result"><span class="kpi-label">Potencia prevista</span><strong class="kpi-value">{{ prediction.predicted_energy_w.toFixed(1) }} W</strong><TelemetryChart v-if="currentPower !== null" title="Potencia" :labels="['Observada', 'Predicha']" :values="[currentPower, prediction.predicted_energy_w]" color="#eab665" unit="W" kind="bar" /><p v-else class="helper-text">Sin potencia observada para comparar.</p><div class="kv-list"><div><span>Fuente</span><strong>{{ prediction.source }}</strong></div><div><span>Modelo</span><strong>{{ prediction.model_version }}</strong></div><div><span>Horizonte</span><strong>{{ prediction.horizon_minutes ?? 5 }} min</strong></div></div><p class="helper-text" v-if="prediction.source === 'local-mock'">Estimación local de respaldo. No es un modelo ML entrenado ni una predicción validada.</p></div><p v-else class="empty-state">Configura los parámetros y solicita una predicción.</p></section>
     </div>
-    <section class="card"><h3 class="section-title">Validación del modelo</h3><div class="infra-metrics"><div><span>MAE</span><strong>Sin medición</strong></div><div><span>RMSE</span><strong>Sin medición</strong></div><div><span>R²</span><strong>Sin medición</strong></div><div><span>Lambda Predict</span><strong>Sin verificación</strong></div></div><p class="helper-text">El proyecto utiliza datos sintéticos; no representa una predicción validada de edificios reales. El baseline independiente y el tiempo de inferencia requieren métricas del servicio ML.</p></section>
+    <section class="card"><h3 class="section-title">Validación del modelo</h3><div class="infra-metrics"><div><span>MAE</span><strong>{{ prediction?.metrics ? `${prediction.metrics.mae} W` : 'Sin medición' }}</strong></div><div><span>RMSE</span><strong>{{ prediction?.metrics ? `${prediction.metrics.rmse} W` : 'Sin medición' }}</strong></div><div><span>R²</span><strong>{{ prediction?.metrics?.r2 ?? 'Sin medición' }}</strong></div><div><span>MAE baseline</span><strong>{{ prediction?.baseline_metrics ? `${prediction.baseline_metrics.mae} W` : 'Sin medición' }}</strong></div></div><p class="helper-text">El proyecto utiliza datos sintéticos; no representa una predicción validada de edificios reales. El baseline de persistencia supone que la potencia no cambia en 5 minutos.</p></section>
   </div>
 </template>
