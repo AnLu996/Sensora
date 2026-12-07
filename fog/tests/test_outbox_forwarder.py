@@ -20,6 +20,7 @@ def _sample_aggregate(building_id: str = "A") -> SensorAggregate:
 
 @pytest.mark.asyncio
 async def test_outbox_dedup_persistence_and_backoff(tmp_path):
+    """Verifica el Outbox SQLite: deduplicación por `event_id`, backoff exponencial (2 s -> 4 s) y persistencia tras reinicio del proceso."""
     db_file = tmp_path / "outbox.db"
     outbox = SqliteOutbox(db_path=db_file, backoff_base=2.0, backoff_max=16.0)
     await outbox.init()
@@ -55,6 +56,7 @@ async def test_outbox_dedup_persistence_and_backoff(tmp_path):
 
 @pytest.mark.asyncio
 async def test_forwarder_offline_and_recovery():
+    """Verifica resiliencia del `CloudForwarder`: retiene eventos sin URL, reintenta tras 503 respetando backoff y vacía el outbox al recibir 202."""
     outbox = SqliteOutbox(db_path=":memory:", backoff_base=5.0)
     await outbox.init()
 

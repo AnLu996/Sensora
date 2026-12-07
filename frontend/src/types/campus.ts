@@ -121,6 +121,7 @@ export interface HealthStatus {
   status: string
   mqtt_connected: boolean
   cloud_mode: CloudMode
+  cloud_verified?: boolean
   ws_clients: number
   simulation_paused?: boolean | null
 }

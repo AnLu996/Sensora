@@ -9,6 +9,7 @@ import {
 } from './mobileEdgeSim'
 
 describe('mobileEdgeSim', () => {
+  // Verifica que cada lectura generada cumple el tópico MQTT y el contrato compartido SensorReading
   test('builds valid SensorReading envelopes matching shared schema', () => {
     const room = createInitialMobileRoom('B', 'B-MOBILE-2')
     const envelope = buildSensorReading(room, 'temperature')
@@ -24,6 +25,7 @@ describe('mobileEdgeSim', () => {
     expect(typeof envelope.payload.event_id).toBe('string')
   })
 
+  // Verifica que al desactivar un sensor (ej. co2) se excluye de las lecturas emitidas
   test('respects sensorEnabled when collecting readings', () => {
     const room = createInitialMobileRoom('A', 'A-MOBILE-1')
     room.sensorEnabled.co2 = false
@@ -33,6 +35,7 @@ describe('mobileEdgeSim', () => {
     expect(metrics).toEqual(['temperature', 'occupancy', 'energy'])
   })
 
+  // Comprueba la física del aula móvil y que un comando de actuador aplica el cambio y responde ACK con el mismo trace_id
   test('advances room physics and executes actuator commands with ack', () => {
     const room = createInitialMobileRoom('A', 'A-MOBILE-1')
     room.co2 = 1200
@@ -59,6 +62,7 @@ describe('mobileEdgeSim', () => {
     expect(ack?.payload.trace_id).toBe('trace-123')
   })
 
+  // Comprueba que al activar modo manual se bloquean comandos automáticos de Fog pero se permiten comandos manuales del Control Plane
   test('blocks fog actuator commands in manual mode but allows control-plane', () => {
     const room = createInitialMobileRoom('A', 'A-MOBILE-1')
     const modeAck = applyIncomingRoomControl(room, 'campus/building/A/room/A-MOBILE-1/control', {

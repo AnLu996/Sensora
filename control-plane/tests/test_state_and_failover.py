@@ -11,6 +11,7 @@ from shared.schemas.events import (
 
 
 def test_campus_state_tracks_readings_actuators_and_queries():
+    """Verifica que `CampusStateStore` acumula lecturas, actualiza actuadores al recibir ACK, registra anomalías y filtra por `trace_id`."""
     store = CampusStateStore(max_events=10)
 
     r1 = SensorReading(
@@ -75,6 +76,7 @@ def test_campus_state_tracks_readings_actuators_and_queries():
 
 
 def test_fog_coordinator_failover_and_recovery():
+    """Verifica el failover Fog por heartbeat: tras 6 s sin latido de `fog-a`, reasigna el Edificio A a `fog-b` incrementando `epoch`."""
     coord = FogCoordinator(failover_timeout=6.0)
 
     coord.record_heartbeat(FogHeartbeat(fog_id="fog-a", building_id="A", active_sensors=16, epoch=0), now=0.0)

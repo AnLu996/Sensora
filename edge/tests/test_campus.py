@@ -12,6 +12,7 @@ def deterministic_random():
     random.seed(42)
 
 def test_default_campus():
+    """Verifica la topología por defecto del campus: 3 edificios, 12 aulas, 48 sensores y 36 actuadores."""
     campus = Campus()
 
     summary = campus.get_summary()
@@ -23,6 +24,7 @@ def test_default_campus():
 
 
 def test_event_generation():
+    """Comprueba que un ciclo de lectura genera 48 eventos con `event_id` único por cada sensor activo."""
     campus = Campus()
 
     campus.update()
@@ -39,6 +41,7 @@ def test_event_generation():
 
 
 def test_sensor_disconnect():
+    """Verifica que desconectar un sensor detiene su emisión (4 -> 3 lecturas) y reconectarlo la restaura."""
     campus = Campus(1, 1)
 
     room = campus.get_classroom("A101")
@@ -53,6 +56,7 @@ def test_sensor_disconnect():
 
 
 def test_ventilation_reduces_co2():
+    """Comprueba que encender el actuador `ventilation` reduce el nivel de CO₂ en un aula saturada."""
     campus = Campus(1, 1)
 
     room = campus.get_classroom("A101")
@@ -72,6 +76,7 @@ def test_ventilation_reduces_co2():
 
 
 def test_lighting_consumption():
+    """Verifica que apagar `lighting` disminuye el consumo energético (W) del aula."""
     campus = Campus(1, 1)
 
     room = campus.get_classroom("A101")
@@ -89,6 +94,7 @@ def test_lighting_consumption():
 
 
 def test_scalability():
+    """Prueba de escalabilidad del simulador: 10 edificios × 25 aulas × 4 sensores = 1000 eventos por tick."""
     campus = Campus(10, 25)
 
     events = campus.collect_events()
@@ -97,6 +103,7 @@ def test_scalability():
 
 
 def test_cloud_only_mode():
+    """Verifica que al recolectar en modo `cloud-only` todos los eventos llevan `mode='cloud-only'`."""
     campus = Campus(1, 1)
 
     events = campus.collect_events("cloud-only")
@@ -108,6 +115,7 @@ def test_cloud_only_mode():
 
 
 def test_apply_actuator_command_executes_and_acks():
+    """Comprueba que un comando MQTT enciende el actuador, retorna ACK exitoso e ignora tópicos `/ack` para evitar bucles."""
     campus = Campus(1, 1)
     room = campus.get_classroom("A101")
     assert room.actuators["ac"].state is False
@@ -141,6 +149,7 @@ def test_apply_actuator_command_executes_and_acks():
 
 
 def test_room_controls_change_edge_and_sensor_emission():
+    """Verifica controles remotos desde la UI: ajustar ambiente (ocupación/temp/CO₂), activar/desactivar sensores y rechazar rangos inválidos."""
     campus = Campus(1, 1)
     room = campus.get_classroom("A", "A101")
     topic = MqttTopics.room_control("A", "A101")
@@ -170,6 +179,7 @@ def test_room_controls_change_edge_and_sensor_emission():
 
 
 def test_system_pause_requires_valid_topic_and_returns_ack():
+    """Verifica que pausar el simulador exige el tópico oficial `campus/edge/system/control` y devuelve ACK."""
     runtime = {"paused": False}
     command = SystemControlCommand(paused=True)
     ack = apply_system_control(runtime, MqttTopics.EDGE_SYSTEM_CONTROL, command.model_dump(mode="json"))
@@ -180,6 +190,7 @@ def test_system_pause_requires_valid_topic_and_returns_ack():
 
 
 def test_manual_mode_rejects_fog_command_and_accepts_operator_command():
+    """Comprueba que en modo manual del aula se rechazan órdenes automáticas de Fog (`fog-a`), pero se aceptan las del operador (`control-plane`)."""
     campus = Campus(1, 1)
     room = campus.get_classroom("A", "A101")
     command = RoomControlCommand(building_id="A", room_id="A101", control="mode", manual=True)

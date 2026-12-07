@@ -6,6 +6,7 @@ from shared.schemas.mqtt_topics import MqttTopics
 
 
 def test_mqtt_subscriber_validates_and_deduplicates():
+    """Verifica que el suscriptor MQTT valida con Pydantic, descarta duplicados QoS 1 por `event_id` y rechaza JSON inválido o incompleto."""
     received: list[SensorReading] = []
     sub = MqttSubscriber(fog_id="fog-a", buildings=["A"], on_reading=received.append)
 
@@ -36,6 +37,7 @@ def test_mqtt_subscriber_validates_and_deduplicates():
 
 
 def test_mqtt_subscriber_routes_fog_commands():
+    """Comprueba que los mensajes recibidos en `campus/fog/{id}/command` se enrutan al callback de reasignación de edificios."""
     commands: list[dict] = []
     sub = MqttSubscriber(fog_id="fog-a", buildings=["A"], on_fog_command=commands.append)
 

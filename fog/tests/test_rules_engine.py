@@ -21,6 +21,7 @@ def _reading(
 
 
 def test_co2_sustained_and_hysteresis():
+    """Verifica regla de CO₂: requiere 2 lecturas sostenidas >1000 ppm para encender ventilación, mantiene estado en banda 800-1000 y apaga <800."""
     engine = RulesEngine("fog-a", config=RuleConfig(co2_high=1000.0, co2_low=800.0, co2_sustained_count=2))
 
     # First spike above 1000 does not trigger yet (needs sustained count = 2)
@@ -47,6 +48,7 @@ def test_co2_sustained_and_hysteresis():
 
 
 def test_temperature_rule_with_hysteresis():
+    """Verifica regla térmica: temperatura >28 °C enciende AC, banda 25-28 °C no cambia nada y <25 °C apaga AC."""
     engine = RulesEngine("fog-a")
 
     events = engine.evaluate(_reading("temperature", 29.5, unit="C"), now=1.0)
@@ -66,6 +68,7 @@ def test_temperature_rule_with_hysteresis():
 
 
 def test_empty_room_high_energy_turns_off_lighting():
+    """Verifica regla de ahorro: aula vacía (ocupación=0) con consumo sostenido >100 W apaga iluminación y la restaura al entrar personas."""
     engine = RulesEngine("fog-a")
 
     engine.evaluate(_reading("occupancy", 0, unit="people"), now=1.0)
@@ -85,6 +88,7 @@ def test_empty_room_high_energy_turns_off_lighting():
 
 
 def test_sensor_timeout_detection_and_recovery():
+    """Verifica detección de sensores caídos: tras >=10 s sin lecturas emite una sola anomalía `sensor_timeout` y se recupera al recibir nuevos datos."""
     engine = RulesEngine("fog-a", config=RuleConfig(sensor_timeout_seconds=10.0))
 
     engine.evaluate(_reading("temperature", 22.0), now=0.0)
