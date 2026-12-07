@@ -1,146 +1,197 @@
-"""Genera el dataset sintético de potencia por edificio.
+"""Generador de dataset sintético de consumo energético para CampusPulse.
 
-Reutiliza la física del simulador Edge y las reglas del Fog, en tiempo simulado.
-Cada fila es el estado de un edificio y su potencia 5 minutos después.
-
-La ocupación sigue un horario de clases SUPUESTO (ver attendance), para que la
-hora y el día tengan efecto. El simulador en vivo no sigue ese horario.
+Simula series temporales cada 5 minutos para los edificios del campus (A, B, C)
+siguiendo las reglas físicas de `edge/models/classroom.py`, y produce el target
+`target_energy_w` correspondiente al consumo energético 5 minutos en el futuro.
 """
 from __future__ import annotations
 
-import argparse
-import csv
-import random
-import sys
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+import numpy as np
+import pandas as pd
 
-from edge.models.building import Building  # noqa: E402
-from fog.rules_engine import RulesEngine  # noqa: E402
-from shared.schemas.events import ActuatorCommand, SensorReading  # noqa: E402
-from shared.time_features import time_features  # noqa: E402
-
-DATASET_PATH = ROOT / "ml" / "artifacts" / "dataset.csv"
-
-FEATURES = [
-    "hour_sin", "hour_cos", "is_weekend",
-    "occupancy", "temperature", "energy_w",
-    "ac_active_ratio", "ventilation_active_ratio", "lighting_active_ratio",
-]
-TARGET = "energy_w_in_5min"
-
-TICK_SECONDS = 2
-SAMPLE_SECONDS = 30
-HORIZON_SECONDS = 300
-# Bloques de 2 horas desde las 07:00; cada aula cambia con hasta 5 min de desfase.
-FIRST_BLOCK_HOUR = 7
-BLOCK_HOURS = 2
-CHANGE_JITTER_SECONDS = 300
+DEFAULT_SEED = 42
+DEFAULT_DAYS = 14
+STEP_MINUTES = 5
+BUILDINGS = ("A", "B", "C")
+ROOMS_PER_BUILDING = 4
+ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts"
+DEFAULT_DATASET_PATH = ARTIFACTS_DIR / "campus_energy_dataset.csv"
 
 
-def attendance(weekday: int, hour: int) -> float:
-    """Probabilidad de que un aula tenga clase en el bloque que empieza a `hour`."""
-    if weekday == 6 or not FIRST_BLOCK_HOUR <= hour < 21:
-        return 0.0
-    if weekday == 5:
-        return 0.35 if hour < 13 else 0.0
-    if hour < 12:
-        return 0.8
-    if hour < 14:
-        return 0.5
-    return 0.75 if hour < 18 else 0.55
+@dataclass(frozen=True)
+class DatasetConfig:
+    """Parámetros reproducibles para la generación del dataset sintético."""
+
+    seed: int = DEFAULT_SEED
+    days: int = DEFAULT_DAYS
+    step_minutes: int = STEP_MINUTES
+    buildings: tuple[str, ...] = BUILDINGS
+    rooms_per_building: int = ROOMS_PER_BUILDING
 
 
-def block_start_hour(second_of_day: float) -> int:
-    hours = second_of_day / 3600 - FIRST_BLOCK_HOUR
-    return FIRST_BLOCK_HOUR + int(hours // BLOCK_HOURS) * BLOCK_HOURS
+def _compute_scheduled_occupancy(
+    hour_float: float,
+    is_weekend: bool,
+    building_factor: float,
+    rng: np.random.Generator,
+) -> float:
+    """Calcula la ocupación total esperada de un edificio según horario universitario.
+
+    Simula picos de clases en mañana (8-12 h) y tarde (14-18 h), baja ocupación
+    en horario nocturno y actividad reducida durante fines de semana.
+    """
+    if is_weekend:
+        base_ratio = 0.08 + 0.10 * math.exp(-((hour_float - 11.5) ** 2) / 10.0)
+    else:
+        morning_peak = 0.78 * math.exp(-((hour_float - 10.0) ** 2) / 6.5)
+        afternoon_peak = 0.65 * math.exp(-((hour_float - 16.0) ** 2) / 7.5)
+        evening_peak = 0.30 * math.exp(-((hour_float - 19.5) ** 2) / 3.0)
+        base_ratio = 0.03 + morning_peak + afternoon_peak + evening_peak
+
+    max_capacity = ROOMS_PER_BUILDING * 40
+    noise = float(rng.normal(0.0, 4.0))
+    occupancy = max_capacity * min(base_ratio * building_factor, 0.98) + noise
+    return float(np.clip(occupancy, 0.0, max_capacity))
 
 
-def building_state(building: Building) -> dict[str, float]:
-    rooms = building.classrooms
-    return {
-        "occupancy": sum(r.occupancy for r in rooms),
-        "temperature": round(sum(r.temperature for r in rooms) / len(rooms), 2),
-        "energy_w": round(sum(r.energy for r in rooms), 2),
-        **{
-            f"{kind}_active_ratio": sum(r.actuators[kind].state for r in rooms) / len(rooms)
-            for kind in ("ac", "ventilation", "lighting")
-        },
-    }
+def _simulate_building_series(
+    building_id: str,
+    building_factor: float,
+    start_time: datetime,
+    num_steps: int,
+    step_minutes: int,
+    rng: np.random.Generator,
+) -> list[dict]:
+    """Simula paso a paso sensores, actuadores y consumo energético de un edificio.
+
+    Aplica la misma dinámica de temperatura, CO2 y potencia eléctrica (W) que los
+    modelos virtuales del simulador Edge, y luego construye lags y el target a +5 min.
+    """
+    rows: list[dict] = []
+    temperature = float(rng.uniform(21.5, 24.0))
+    co2 = float(rng.uniform(430.0, 550.0))
+    occupancy = 0.0
+    prev_energy_1 = 140.0
+    prev_energy_2 = 140.0
+
+    for step in range(num_steps):
+        ts = start_time + timedelta(minutes=step * step_minutes)
+        hour_float = ts.hour + ts.minute / 60.0
+        is_weekend = ts.weekday() >= 5
+
+        # Evolución suave de ocupación (inercia entre intervalos de 5 minutos)
+        target_occ = _compute_scheduled_occupancy(
+            hour_float=hour_float,
+            is_weekend=is_weekend,
+            building_factor=building_factor,
+            rng=rng,
+        )
+        occupancy = float(np.clip(0.65 * occupancy + 0.35 * target_occ, 0.0, ROOMS_PER_BUILDING * 40))
+        occ_per_room = occupancy / ROOMS_PER_BUILDING
+
+        # Temperatura exterior diurna (pico alrededor de las 14:30)
+        ambient_temp = 20.5 + 4.5 * math.sin(2 * math.pi * (hour_float - 8.5) / 24.0)
+
+        # Activación progresiva de actuadores en las 4 aulas según reglas Fog
+        lighting_ratio = float(np.clip(0.10 + 0.90 * min(occupancy / 24.0, 1.0) + rng.normal(0, 0.03), 0.0, 1.0))
+        ac_ratio = float(np.clip((temperature - 24.5) / 4.5, 0.0, 1.0))
+        vent_ratio = float(np.clip((co2 - 750.0) / 450.0, 0.0, 1.0))
+
+        # Dinámica térmica y de CO2 promedio del edificio
+        target_temp = ambient_temp + occ_per_room * 0.18 - ac_ratio * 4.0 - vent_ratio * 0.8
+        temperature = 0.60 * temperature + 0.40 * target_temp + float(rng.normal(0.0, 0.18))
+
+        co2_rate = 8.0 * vent_ratio + 30.0 * (1.0 - vent_ratio)
+        target_co2 = 420.0 + occ_per_room * co2_rate
+        co2 = max(400.0, 0.55 * co2 + 0.45 * target_co2 + float(rng.normal(0.0, 12.0)))
+
+        # Potencia total del edificio (basado en edge/models/classroom.py multiplicado por aulas)
+        base_power = ROOMS_PER_BUILDING * 35.0
+        occupancy_power = occupancy * 3.0
+        lighting_power = ROOMS_PER_BUILDING * 180.0 * lighting_ratio
+        ac_power = ROOMS_PER_BUILDING * 650.0 * ac_ratio
+        vent_power = ROOMS_PER_BUILDING * 80.0 * vent_ratio
+        energy_w = max(
+            100.0,
+            base_power + occupancy_power + lighting_power + ac_power + vent_power + float(rng.normal(0.0, 18.0)),
+        )
+
+        angle = 2.0 * math.pi * hour_float / 24.0
+        rows.append({
+            "timestamp": ts.isoformat(),
+            "building_id": building_id,
+            "temperature": round(temperature, 3),
+            "co2": round(co2, 2),
+            "occupancy": round(occupancy, 2),
+            "energy_w": round(energy_w, 2),
+            "energy_lag_1": round(prev_energy_1, 2),
+            "energy_lag_2": round(prev_energy_2, 2),
+            "hour_sin": round(math.sin(angle), 6),
+            "hour_cos": round(math.cos(angle), 6),
+            "is_weekend": int(is_weekend),
+            "ac_active_ratio": round(ac_ratio, 4),
+            "ventilation_active_ratio": round(vent_ratio, 4),
+            "lighting_active_ratio": round(lighting_ratio, 4),
+        })
+
+        prev_energy_2 = prev_energy_1
+        prev_energy_1 = energy_w
+
+    # Asignar target_energy_w = consumo en t + 5 minutos (siguiente paso) y descartar la última fila sin target
+    for idx in range(len(rows) - 1):
+        rows[idx]["target_energy_w"] = rows[idx + 1]["energy_w"]
+
+    return rows[:-1]
 
 
-def simulate_episode(day: int, start_second: int, duration_seconds: int) -> list[dict[str, float]]:
-    """Simula un edificio de 4 aulas y devuelve una muestra cada SAMPLE_SECONDS."""
-    building = Building("A", 4)
-    rooms = {r.room_id: r for r in building.classrooms}
-    rules = RulesEngine(fog_id="fog-a")
-    jitter = {room_id: random.randint(-CHANGE_JITTER_SECONDS, CHANGE_JITTER_SECONDS) for room_id in rooms}
-    blocks: dict[str, int] = {}
-    class_sizes: dict[str, int] = {}
-    samples = []
+def generate_dataset(config: DatasetConfig | None = None) -> pd.DataFrame:
+    """Genera el DataFrame completo ordenado cronológicamente para todos los edificios.
 
-    for elapsed in range(TICK_SECONDS, duration_seconds + 1, TICK_SECONDS):
-        second = start_second + elapsed
-        weekday = (day + second // 86400) % 7
-        for room_id, room in rooms.items():
-            block = block_start_hour(second % 86400 - jitter[room_id])
-            if blocks.get(room_id) != block:
-                blocks[room_id] = block
-                has_class = random.random() < attendance(weekday, block)
-                class_sizes[room_id] = random.randint(12, room.capacity) if has_class else 0
-                room.occupancy = class_sizes[room_id]
-            elif class_sizes[room_id] == 0:
-                room.occupancy = 0
-        building.update(TICK_SECONDS)
+    Garantiza reproducibilidad exacta mediante `config.seed` (por defecto 42).
+    """
+    cfg = config or DatasetConfig()
+    rng = np.random.default_rng(cfg.seed)
+    num_steps = int((cfg.days * 24 * 60) // cfg.step_minutes)
+    start_time = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
 
-        for payload in building.collect_events():
-            reading = SensorReading.model_validate(payload)
-            for event in rules.evaluate(reading, now=elapsed):
-                if isinstance(event, ActuatorCommand):
-                    rooms[event.room_id].execute_command(event.actuator_type, event.action)
+    building_factors = {"A": 1.0, "B": 0.85, "C": 1.12}
+    all_rows: list[dict] = []
 
-        if elapsed % SAMPLE_SECONDS == 0:
-            samples.append({
-                **time_features(weekday, (second % 86400) / 3600),
-                **building_state(building),
-            })
+    for building_id in cfg.buildings:
+        factor = building_factors.get(building_id, 1.0)
+        building_rows = _simulate_building_series(
+            building_id=building_id,
+            building_factor=factor,
+            start_time=start_time,
+            num_steps=num_steps,
+            step_minutes=cfg.step_minutes,
+            rng=rng,
+        )
+        all_rows.extend(building_rows)
 
-    return samples
+    df = pd.DataFrame(all_rows)
+    df = df.sort_values(["timestamp", "building_id"]).reset_index(drop=True)
+    return df
 
 
-def generate(days: int, windows_per_day: int, duration_seconds: int, seed: int) -> list[dict[str, float]]:
-    """Ventanas simuladas en orden cronológico, repartidas a lo largo de cada día."""
-    random.seed(seed)
-    steps = HORIZON_SECONDS // SAMPLE_SECONDS
-    spacing = 86400 // windows_per_day
-    rows = []
-    for episode in range(days * windows_per_day):
-        day, window = divmod(episode, windows_per_day)
-        start = window * spacing + random.randrange(max(spacing - duration_seconds, 1))
-        samples = simulate_episode(day, start, duration_seconds)
-        for now, future in zip(samples, samples[steps:]):
-            rows.append({"episode": episode, **now, TARGET: future["energy_w"]})
-    return rows
+def save_dataset(output_path: Path = DEFAULT_DATASET_PATH, config: DatasetConfig | None = None) -> Path:
+    """Genera y persiste el dataset sintético en formato CSV dentro de `ml/artifacts/`."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    df = generate_dataset(config)
+    df.to_csv(output_path, index=False)
+    return output_path
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--days", type=int, default=56)
-    parser.add_argument("--windows-per-day", type=int, default=12)
-    parser.add_argument("--duration", type=int, default=3600, help="segundos simulados por episodio")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--output", type=Path, default=DATASET_PATH)
-    args = parser.parse_args()
-
-    rows = generate(args.days, args.windows_per_day, args.duration, args.seed)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["episode", *FEATURES, TARGET])
-        writer.writeheader()
-        writer.writerows(rows)
-    print(f"{len(rows)} filas -> {args.output}")
+    """Punto de entrada CLI para generar el dataset sintético reproducible."""
+    path = save_dataset()
+    df = pd.read_csv(path)
+    print(f"[ml.generate_dataset] Dataset generado: {path} ({len(df)} filas, {len(df.columns)} columnas)")
 
 
 if __name__ == "__main__":

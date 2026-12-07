@@ -60,12 +60,16 @@ class CloudProxyClient:
             params: dict[str, Any] = {"limit": limit}
             if building_id:
                 params["building_id"] = building_id
+            if event_type:
+                params["event_type"] = event_type
+            if trace_id:
+                params["trace_id"] = trace_id
             url = f"{self.api_gateway_url}/v1/history"
             resp = await self._request("GET", url, params=params)
             if resp is not None and 200 <= resp.status_code < 300:
                 payload = resp.json()
-                # The deployed API wraps results as {"items": [...]}; accept a bare list too.
-                items = payload.get("items", []) if isinstance(payload, dict) else payload
+                # Soporta tanto respuesta envolvente {"items": [...]} como lista plana [...]
+                items = payload.get("items", []) if isinstance(payload, dict) else list(payload)
                 if event_type:
                     items = [i for i in items if i.get("event_type") == event_type]
                 if trace_id:
@@ -99,6 +103,11 @@ class CloudProxyClient:
     ) -> dict[str, Any]:
         # Live building state, with any values sent by the caller taking precedence.
         feat = {**self._live_features(building_id), **(features or {})}
+        snapshot = self.state_store.get_campus_snapshot()
+        building = next(
+            (b for b in snapshot["buildings"] if b["building_id"] == building_id),
+            None,
+        )
         if self.cloud_enabled:
             url = f"{self.api_gateway_url}/v1/predictions"
             resp = await self._request(
@@ -112,11 +121,6 @@ class CloudProxyClient:
                 return payload
 
         # Local baseline estimate derived from current campus snapshot
-        snapshot = self.state_store.get_campus_snapshot()
-        building = next(
-            (b for b in snapshot["buildings"] if b["building_id"] == building_id),
-            None,
-        )
         if building is not None:
             baseline = float(building["total_energy_w"])
         else:
@@ -147,6 +151,9 @@ class CloudProxyClient:
             "occupancy": building["total_occupancy"],
             "temperature": building["avg_temperature"],
             "energy_w": building["total_energy_w"],
+            # The control plane keeps no power history, so the lags repeat the current value.
+            "energy_lag_1": building["total_energy_w"],
+            "energy_lag_2": building["total_energy_w"],
             **{
                 f"{kind}_active_ratio": sum(r["actuators"].get(kind, False) for r in building["rooms"])
                 / len(building["rooms"])

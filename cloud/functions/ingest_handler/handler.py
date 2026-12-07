@@ -39,6 +39,10 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset({
     "failover_event",
     "prediction",
     "trace_span",
+    "room_control_command",
+    "room_control_ack",
+    "system_control_command",
+    "system_control_ack",
 })
 
 REQUIRED_FIELDS_BY_TYPE: dict[str, tuple[str, ...]] = {
@@ -51,6 +55,10 @@ REQUIRED_FIELDS_BY_TYPE: dict[str, tuple[str, ...]] = {
     "failover_event": ("failed_fog_id", "backup_fog_id", "affected_building_id", "epoch"),
     "prediction": ("building_id", "predicted_energy_w", "model_version"),
     "trace_span": ("span_name", "duration_ms", "source"),
+    "room_control_command": ("building_id", "room_id", "control"),
+    "room_control_ack": ("command_id", "building_id", "room_id", "control", "success"),
+    "system_control_command": ("paused",),
+    "system_control_ack": ("command_id", "paused", "success"),
 }
 
 VALID_MODES: frozenset[str] = frozenset({"fog-cloud", "cloud-only"})

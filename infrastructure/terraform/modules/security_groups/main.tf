@@ -115,6 +115,12 @@ resource "aws_security_group_rule" "nodes_egress_all" {
   security_group_id = aws_security_group.eks_nodes.id
 }
 
+data "aws_region" "current" {}
+
+data "aws_prefix_list" "dynamodb" {
+  name = "com.amazonaws.${data.aws_region.current.name}.dynamodb"
+}
+
 # ── Lambda ────────────────────────────────────────────────────────────────────
 resource "aws_security_group" "lambda" {
   name        = "${local.name}-sg-lambda"
@@ -122,11 +128,19 @@ resource "aws_security_group" "lambda" {
   vpc_id      = var.vpc_id
 
   egress {
-    description = "HTTPS to VPC endpoints (SQS, DynamoDB, ECR, CloudWatch)"
+    description = "HTTPS to Interface VPC endpoints (SQS, ECR, CloudWatch)"
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
     cidr_blocks = ["10.0.0.0/16"]
+  }
+
+  egress {
+    description     = "HTTPS to DynamoDB Gateway VPC endpoint (managed prefix list)"
+    from_port       = 443
+    to_port         = 443
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_prefix_list.dynamodb.id]
   }
 
   tags = { Name = "${local.name}-sg-lambda" }

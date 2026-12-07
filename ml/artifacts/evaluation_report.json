@@ -1,0 +1,18 @@
+{
+  "model_version": "1.0.0",
+  "test_rows": 2421,
+  "ridge": {
+    "mae": 66.8583,
+    "rmse": 90.6969,
+    "r2": 0.986347
+  },
+  "persistence_baseline": {
+    "mae": 74.0481,
+    "rmse": 102.9189,
+    "r2": 0.98242
+  },
+  "improvement_vs_baseline_pct": {
+    "mae": 9.71,
+    "rmse": 11.88
+  }
+}

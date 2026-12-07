@@ -1,0 +1,147 @@
+name: CampusPulse Deploy (AWS Academy)
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_terraform:
+        description: "Aplicar cambios de Terraform (Lambdas + CloudWatch Alarms)"
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      push_ecr_images:
+        description: "Construir y subir imágenes Docker (fog y control-plane) a ECR"
+        required: true
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+      run_smoke_test:
+        description: "Ejecutar smoke test E2E contra API Gateway desplegado"
+        required: true
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  deploy:
+    name: Package ML, Push ECR & Verify AWS Cloud
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies and verify unit tests before deploy
+        run: |
+          pip install -r requirements.txt
+          python ml/generate_dataset.py
+          python ml/train.py
+          python ml/evaluate.py
+          python -m pytest cloud/tests/ ml/tests/ -v --tb=short
+
+      - name: Configure AWS credentials (AWS Academy Secrets)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        if: ${{ inputs.push_ecr_images == 'true' }}
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Fog & Control Plane images to ECR
+        if: ${{ inputs.push_ecr_images == 'true' }}
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -f fog/Dockerfile -t $ECR_REGISTRY/campuspulse/fog:$IMAGE_TAG -t $ECR_REGISTRY/campuspulse/fog:latest .
+          docker push $ECR_REGISTRY/campuspulse/fog:$IMAGE_TAG
+          docker push $ECR_REGISTRY/campuspulse/fog:latest
+
+          docker build -f control-plane/Dockerfile -t $ECR_REGISTRY/campuspulse/control-plane:$IMAGE_TAG -t $ECR_REGISTRY/campuspulse/control-plane:latest .
+          docker push $ECR_REGISTRY/campuspulse/control-plane:$IMAGE_TAG
+          docker push $ECR_REGISTRY/campuspulse/control-plane:latest
+
+      - name: Set up Terraform
+        if: ${{ inputs.deploy_terraform == 'true' }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform apply (requiere estado remoto o cuenta limpia)
+        if: ${{ inputs.deploy_terraform == 'true' }}
+        working-directory: infrastructure/terraform
+        run: |
+          terraform init -input=false
+          terraform apply -var-file=environments/academy.tfvars -auto-approve -no-color
+
+      - name: Live E2E Smoke Test against AWS API Gateway
+        if: ${{ inputs.run_smoke_test == 'true' }}
+        env:
+          API_GATEWAY_URL: ${{ secrets.API_GATEWAY_URL }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          from uuid import uuid4
+
+          base = os.environ["API_GATEWAY_URL"].rstrip("/")
+
+          def post(path, payload):
+              req = urllib.request.Request(
+                  f"{base}{path}",
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return resp.status, json.loads(resp.read().decode("utf-8"))
+
+          st_in, body_in = post("/v1/events", {
+              "event_id": f"ci-{uuid4()}",
+              "event_type": "sensor_reading",
+              "building_id": "A",
+              "room_id": "A-101",
+              "sensor_id": "A-101-temperature",
+              "metric": "temperature",
+              "value": 25.0,
+              "unit": "C",
+              "fog_id": "fog-a",
+          })
+          assert st_in == 202, f"Ingest failed: {st_in} {body_in}"
+
+          st_dec, body_dec = post("/v1/decisions", {
+              "building_id": "A",
+              "room_id": "A-101",
+              "metric": "co2",
+              "value": 1200.0,
+          })
+          assert st_dec == 200 and body_dec["decision"]["action"] == "on"
+
+          st_pred, body_pred = post("/v1/predictions", {
+              "building_id": "A",
+              "features": {"temperature": 25.0, "co2": 800.0, "occupancy": 50.0, "energy_w": 1500.0},
+          })
+          assert st_pred == 200 and body_pred["predicted_energy_w"] > 0
+          print("CI/CD AWS Smoke Test OK:", body_in["event_id"], body_pred["predicted_energy_w"])
+          PY

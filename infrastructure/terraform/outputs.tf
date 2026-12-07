@@ -94,3 +94,9 @@ output "eks_node_group_name" {
 output "vpc_endpoints_sg_id" {
   value = var.create_vpc ? module.vpc_endpoints[0].endpoints_sg_id : ""
 }
+
+# ── CloudWatch Alarms ─────────────────────────────────────────────────────────
+output "cloudwatch_alarm_names" {
+  description = "Alarmas CloudWatch configuradas para observabilidad"
+  value       = module.cloudwatch_alarms.alarm_names
+}

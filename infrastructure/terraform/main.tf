@@ -263,3 +263,20 @@ module "api_gateway" {
   predict_invoke_arn  = module.lambda_predict.invoke_arn
   predict_function_name = module.lambda_predict.function_name
 }
+
+# ── CloudWatch Alarms (Observabilidad: DLQ, errores Lambda, latencia p99) ────
+module "cloudwatch_alarms" {
+  source = "./modules/cloudwatch_alarms"
+
+  project     = var.project
+  environment = var.environment
+  dlq_name    = var.sqs_dlq_name
+
+  lambda_function_names = {
+    ingest      = module.lambda_ingest.function_name
+    process     = module.lambda_process.function_name
+    query       = module.lambda_query.function_name
+    cloud_rules = module.lambda_cloud_rules.function_name
+    predict     = module.lambda_predict.function_name
+  }
+}
